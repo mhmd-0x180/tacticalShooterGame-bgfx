@@ -1,0 +1,15 @@
+[submodule "extern/volk"]
+	path = extern/volk
+	url = https://github.com/zeux/volk.git
+[submodule "extern/VMA"]
+	path = extern/VMA
+	url = https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
+[submodule "extern/SDL3"]
+	path = extern/SDL3
+	url = https://github.com/libsdl-org/SDL.git
+[submodule "extern/JoltPhysics"]
+	path = extern/JoltPhysics
+	url = https://github.com/jrouwe/JoltPhysics.git
+[submodule "extern/GameNetworkingSockets"]
+	path = extern/GameNetworkingSockets
+	url = https://github.com/ValveSoftware/GameNetworkingSockets.git
