@@ -1,0 +1,149 @@
+#version 450
+#extension GL_EXT_scalar_block_layout : enable
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// -----------------------------------------------------------------------------
+// Constants
+// -----------------------------------------------------------------------------
+const uint MAX_LIGHTS_PER_CLUSTER = 64;
+
+// -----------------------------------------------------------------------------
+// Data Structures (std430 16-byte aligned)
+// -----------------------------------------------------------------------------
+struct PointLight {
+    vec3  position;  // World-space coordinates
+    float radius;    // Light bounding radius
+    vec3  color;     // RGB radiance
+    float intensity; // Intensity multiplier
+};
+
+struct ClusterAABB {
+    vec4 minPoint; // View-space min bounds
+    vec4 maxPoint; // View-space max bounds
+};
+
+struct LightGrid {
+    uint offset; // Start index in GlobalLightIndexList
+    uint count;  // Number of intersecting lights
+};
+
+// -----------------------------------------------------------------------------
+// Descriptor Bindings
+// -----------------------------------------------------------------------------
+// Binding 0: Read-only cluster view-space AABBs
+layout(std430, set = 0, binding = 0) readonly buffer ClusterAABBBuffer {
+    ClusterAABB clusters[];
+};
+
+// Binding 1: Read-only array of dynamic PointLights
+layout(std430, set = 0, binding = 1) readonly buffer LightBuffer {
+    PointLight lights[];
+};
+
+// Binding 2: Write-only LightGrid referencing global light index list
+layout(std430, set = 0, binding = 2) writeonly buffer LightGridBuffer {
+    LightGrid lightGrid[];
+};
+
+// Binding 3: Read/Write global packed light index list
+layout(std430, set = 0, binding = 3) buffer GlobalLightIndexListBuffer {
+    uint globalLightIndexList[];
+};
+
+// Binding 4: Atomic uint global index allocator counter
+layout(std430, set = 0, binding = 4) buffer GlobalIndexCounterBuffer {
+    uint globalIndexCounter;
+};
+
+// -----------------------------------------------------------------------------
+// Push Constants
+// -----------------------------------------------------------------------------
+layout(push_constant) uniform CullPushConstants {
+    mat4  viewMatrix;     // World-to-View space camera matrix
+    uvec3 gridDimensions; // (dimX, dimY, 24)
+    uint  lightCount;     // Total active dynamic point lights
+} pc;
+
+// -----------------------------------------------------------------------------
+// Helper: Squared distance between a 3D point and an AABB
+// -----------------------------------------------------------------------------
+float SqDistPointAABB(vec3 p, vec3 aabbMin, vec3 aabbMax) {
+    float sqDist = 0.0;
+    for (int i = 0; i < 3; ++i) {
+        float v = p[i];
+        if (v < aabbMin[i]) {
+            float d = aabbMin[i] - v;
+            sqDist += d * d;
+        }
+        if (v > aabbMax[i]) {
+            float d = v - aabbMax[i];
+            sqDist += d * d;
+        }
+    }
+    return sqDist;
+}
+
+// -----------------------------------------------------------------------------
+// Helper: Sphere-AABB intersection test
+// -----------------------------------------------------------------------------
+bool TestSphereAABB(vec3 center, float radius, vec3 aabbMin, vec3 aabbMax) {
+    float sqDist = SqDistPointAABB(center, aabbMin, aabbMax);
+    return sqDist <= (radius * radius);
+}
+
+void main() {
+    const uvec2 tileID = gl_GlobalInvocationID.xy;
+    if (tileID.x >= pc.gridDimensions.x || tileID.y >= pc.gridDimensions.y) {
+        return;
+    }
+
+    // Process each logarithmic depth slice for the current screen tile
+    for (uint zSlice = 0; zSlice < pc.gridDimensions.z; ++zSlice) {
+        const uint clusterIndex = tileID.x +
+                                 (tileID.y * pc.gridDimensions.x) +
+                                 (zSlice   * pc.gridDimensions.x * pc.gridDimensions.y);
+
+        const ClusterAABB aabb = clusters[clusterIndex];
+        const vec3 aabbMin = aabb.minPoint.xyz;
+        const vec3 aabbMax = aabb.maxPoint.xyz;
+
+        // Thread-local array for visible light indices
+        uint visibleLights[MAX_LIGHTS_PER_CLUSTER];
+        uint visibleCount = 0;
+
+        // Intersect each active point light against the cluster frustum AABB
+        for (uint i = 0; i < pc.lightCount; ++i) {
+            // Transform world-space light center into View Space
+            const vec3 lightViewPos = (pc.viewMatrix * vec4(lights[i].position, 1.0)).xyz;
+            const float lightRadius = lights[i].radius;
+
+            if (TestSphereAABB(lightViewPos, lightRadius, aabbMin, aabbMax)) {
+                if (visibleCount < MAX_LIGHTS_PER_CLUSTER) {
+                    visibleLights[visibleCount] = i;
+                    visibleCount++;
+                } else {
+                    break; // Capped at MAX_LIGHTS_PER_CLUSTER
+                }
+            }
+        }
+
+        // Reserve contiguous slot in the global light index list via atomicAdd
+        uint globalOffset = 0;
+        if (visibleCount > 0) {
+            globalOffset = atomicAdd(globalIndexCounter, visibleCount);
+
+            // Copy thread-local indices into the global index list
+            for (uint j = 0; j < visibleCount; ++j) {
+                globalLightIndexList[globalOffset + j] = visibleLights[j];
+            }
+        }
+
+        // Record the cluster light range into LightGrid
+        LightGrid entry;
+        entry.offset = globalOffset;
+        entry.count  = visibleCount;
+
+        lightGrid[clusterIndex] = entry;
+    }
+}

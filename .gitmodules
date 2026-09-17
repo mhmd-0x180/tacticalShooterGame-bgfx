@@ -13,3 +13,6 @@
 [submodule "extern/GameNetworkingSockets"]
 	path = extern/GameNetworkingSockets
 	url = https://github.com/ValveSoftware/GameNetworkingSockets.git
+[submodule "extern/RmlUi"]
+	path = extern/RmlUi
+	url = https://github.com/mikke89/RmlUi.git

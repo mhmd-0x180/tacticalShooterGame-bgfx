@@ -1,0 +1,105 @@
+#version 450
+#extension GL_EXT_scalar_block_layout : enable
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// -----------------------------------------------------------------------------
+// Cluster Frustum AABB Structure (std430 16-byte aligned)
+// -----------------------------------------------------------------------------
+struct ClusterAABB {
+    vec4 minPoint; // xyz = min bounds in view space, w = 1.0
+    vec4 maxPoint; // xyz = max bounds in view space, w = 1.0
+};
+
+// Binding 0: Output storage buffer for cluster view-space bounding boxes
+layout(std430, set = 0, binding = 0) writeonly buffer ClusterAABBBuffer {
+    ClusterAABB clusters[];
+};
+
+// -----------------------------------------------------------------------------
+// Push Constants
+// -----------------------------------------------------------------------------
+layout(push_constant) uniform ClusterBuildConstants {
+    mat4  invProjection;    // Inverse Camera Projection Matrix
+    vec2  screenDimensions; // Screen resolution in pixels (width, height)
+    float zNear;            // Near clipping plane (e.g. 0.1f)
+    float zFar;             // Far clipping plane (e.g. 100.0f)
+    uvec3 gridDimensions;   // Cluster grid dimensions (dimX, dimY, 24)
+    uint  tilePixelSize;    // Tile size in pixels (16)
+} pc;
+
+// -----------------------------------------------------------------------------
+// Helper: Unprojects a screen-space coordinate + depth to View Space
+// -----------------------------------------------------------------------------
+vec4 ScreenToView(vec4 screenPos) {
+    // Convert screen pixel position to NDC [-1, 1]
+    vec2 ndcXY = (screenPos.xy / pc.screenDimensions) * 2.0 - 1.0;
+    vec4 clip  = vec4(ndcXY, screenPos.z, 1.0);
+    vec4 view  = pc.invProjection * clip;
+    return view / view.w;
+}
+
+// -----------------------------------------------------------------------------
+// Helper: Intersects a view-space ray from camera origin (0,0,0) with a depth plane
+// -----------------------------------------------------------------------------
+vec3 LineIntersectionToZPlane(vec3 eyeRay, float targetZ) {
+    // In standard right-handed view space, looking down -Z axis
+    return eyeRay * (targetZ / eyeRay.z);
+}
+
+void main() {
+    const uvec2 tileID = gl_GlobalInvocationID.xy;
+    if (tileID.x >= pc.gridDimensions.x || tileID.y >= pc.gridDimensions.y) {
+        return;
+    }
+
+    // Screen-space min and max pixel boundaries for this 16x16 tile
+    const vec2 tileMinScreen = vec2(tileID) * float(pc.tilePixelSize);
+    const vec2 tileMaxScreen = min(tileMinScreen + vec2(float(pc.tilePixelSize)), pc.screenDimensions);
+
+    // Unproject 4 screen-space tile corners to view space at the camera far plane
+    const vec3 eyeRayBottomLeft  = ScreenToView(vec4(tileMinScreen.x, tileMaxScreen.y, 1.0, 1.0)).xyz;
+    const vec3 eyeRayBottomRight = ScreenToView(vec4(tileMaxScreen.x, tileMaxScreen.y, 1.0, 1.0)).xyz;
+    const vec3 eyeRayTopLeft     = ScreenToView(vec4(tileMinScreen.x, tileMinScreen.y, 1.0, 1.0)).xyz;
+    const vec3 eyeRayTopRight    = ScreenToView(vec4(tileMaxScreen.x, tileMinScreen.y, 1.0, 1.0)).xyz;
+
+    const float numSlices = float(pc.gridDimensions.z);
+    const float logRatio  = pc.zFar / pc.zNear;
+
+    // Build the frustum AABB for each logarithmic depth slice along Z
+    for (uint zSlice = 0; zSlice < pc.gridDimensions.z; ++zSlice) {
+        // Logarithmic depth slicing formula: z_i = -zNear * (zFar / zNear)^(i / NumSlices)
+        const float sliceNearZ = -pc.zNear * pow(logRatio, float(zSlice)     / numSlices);
+        const float sliceFarZ  = -pc.zNear * pow(logRatio, float(zSlice + 1) / numSlices);
+
+        // Compute the 4 frustum corner points at near depth plane
+        const vec3 nearBL = LineIntersectionToZPlane(eyeRayBottomLeft,  sliceNearZ);
+        const vec3 nearBR = LineIntersectionToZPlane(eyeRayBottomRight, sliceNearZ);
+        const vec3 nearTL = LineIntersectionToZPlane(eyeRayTopLeft,     sliceNearZ);
+        const vec3 nearTR = LineIntersectionToZPlane(eyeRayTopRight,    sliceNearZ);
+
+        // Compute the 4 frustum corner points at far depth plane
+        const vec3 farBL  = LineIntersectionToZPlane(eyeRayBottomLeft,  sliceFarZ);
+        const vec3 farBR  = LineIntersectionToZPlane(eyeRayBottomRight, sliceFarZ);
+        const vec3 farTL  = LineIntersectionToZPlane(eyeRayTopLeft,     sliceFarZ);
+        const vec3 farTR  = LineIntersectionToZPlane(eyeRayTopRight,    sliceFarZ);
+
+        // Calculate tight Axis-Aligned Bounding Box (AABB) encapsulating all 8 corners
+        const vec3 minBounds = min(min(min(nearBL, nearBR), min(nearTL, nearTR)),
+                                   min(min(farBL, farBR),   min(farTL, farTR)));
+
+        const vec3 maxBounds = max(max(max(nearBL, nearBR), max(nearTL, nearTR)),
+                                   max(max(farBL, farBR),   max(farTL, farTR)));
+
+        // Flatten 3D cluster coordinate (x, y, z) into linear SSBO index
+        const uint clusterIndex = tileID.x +
+                                 (tileID.y * pc.gridDimensions.x) +
+                                 (zSlice   * pc.gridDimensions.x * pc.gridDimensions.y);
+
+        ClusterAABB aabb;
+        aabb.minPoint = vec4(minBounds, 1.0);
+        aabb.maxPoint = vec4(maxBounds, 1.0);
+
+        clusters[clusterIndex] = aabb;
+    }
+}

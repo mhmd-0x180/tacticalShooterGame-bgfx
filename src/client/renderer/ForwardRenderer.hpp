@@ -1,0 +1,143 @@
+#pragma once
+
+#include <volk.h>
+#include <vk_mem_alloc.h>
+#include <cstdint>
+#include <vector>
+#include <array>
+
+#include "VulkanContext.hpp"
+#include "RenderPassForward.hpp"
+#include "ClusteredLighting.hpp"
+#include "MeshBuffer.hpp"
+#include "simulation/SimulationTypes.hpp"
+
+namespace client::renderer {
+
+// -----------------------------------------------------------------------------
+// Tactical Camera Definition & Matrix Utilities
+// -----------------------------------------------------------------------------
+struct Camera {
+    simulation::Vec3 position{0.0f, 0.0f, 36.0f}; // Camera eye position (units)
+    simulation::Vec2 viewAngles{0.0f, 0.0f};      // Pitch, Yaw in degrees
+    float            fovDegrees{90.0f};           // Horizontal FOV
+    float            zNear{0.1f};                 // Near clipping distance
+    float            zFar{100.0f};                // Far clipping distance
+    float            aspect{16.0f / 9.0f};        // Width / Height
+
+    void ComputeMatrices(
+        float outView[16],
+        float outProj[16],
+        float outViewProj[16]
+    ) const noexcept;
+};
+
+// -----------------------------------------------------------------------------
+// Push Constant Layouts Matching GLSL Shaders
+// -----------------------------------------------------------------------------
+struct alignas(16) ScenePushConstants {
+    float    viewProjMatrix[16];  // 64 bytes
+    float    modelMatrix[16];     // 64 bytes
+    float    viewMatrix[16];      // 64 bytes
+    float    ambientColor[4];     // 16 bytes (r, g, b, intensity)
+    float    screenResolution[2]; // 8 bytes (width, height)
+    float    zNear;               // 4 bytes
+    float    zFar;                // 4 bytes
+    uint32_t gridDimensions[4];   // 16 bytes (dimX, dimY, dimZ, pad)
+}; // Total: 240 bytes (fits standard 256-byte push constant budget)
+
+struct alignas(16) CullPushConstants {
+    float    viewMatrix[16];    // 64 bytes
+    uint32_t gridDimensions[3]; // 12 bytes
+    uint32_t lightCount;        // 4 bytes
+}; // Total: 80 bytes
+
+// -----------------------------------------------------------------------------
+// Forward+ Renderer with Clustered Culling and 4x MSAA
+// -----------------------------------------------------------------------------
+class ForwardRenderer {
+public:
+    static constexpr size_t MAX_FRAMES_IN_FLIGHT = 2; // Double-buffering
+
+    ForwardRenderer() noexcept = default;
+    ~ForwardRenderer() noexcept;
+
+    // Non-copyable
+    ForwardRenderer(const ForwardRenderer&) = delete;
+    ForwardRenderer& operator=(const ForwardRenderer&) = delete;
+
+    /// Initializes pipelines, descriptors, renderpass, clustered lighting, and sync primitives.
+    bool Initialize(
+        VulkanContext& context,
+        uint32_t width,
+        uint32_t height
+    ) noexcept;
+
+    /// Cleans up GPU pipeline and sync resources.
+    void Shutdown() noexcept;
+
+    /// Handles swapchain re-creation on window resize.
+    bool OnResize(uint32_t newWidth, uint32_t newHeight) noexcept;
+
+    /// Primary per-frame render execution:
+    /// 1. Pipeline barrier on host light uploads.
+    /// 2. Dispatches cluster_cull.comp to cull active lights into the 3D cluster grid.
+    /// 3. Memory barrier: COMPUTE -> FRAGMENT light buffer visibility.
+    /// 4. Begins 4x MSAA Forward RenderPass.
+    /// 5. Binds graphics pipeline and light SSBO descriptor sets.
+    /// 6. Draws the test arena geometry.
+    /// 7. Ends RenderPass (executes automatic hardware resolve to swapchain image).
+    void RenderFrame(
+        VkCommandBuffer cmd,
+        uint32_t imageIndex,
+        const Camera& cam,
+        const MeshBuffer& testArena,
+        const PointLight* lights,
+        uint32_t lightCount
+    ) noexcept;
+
+    [[nodiscard]] RenderPassForward& GetRenderPass() noexcept { return m_renderPass; }
+    [[nodiscard]] ClusteredLighting& GetClusteredLighting() noexcept { return m_clusteredLighting; }
+    [[nodiscard]] uint32_t GetCurrentFrame() const noexcept { return m_currentFrame; }
+
+    /// Advances frame-in-flight counter (0 or 1).
+    void AdvanceFrame() noexcept {
+        m_currentFrame = (m_currentFrame + 1) % MAX_FRAMES_IN_FLIGHT;
+    }
+
+private:
+    bool CreateDescriptorSetLayout() noexcept;
+    bool CreateDescriptorPoolAndSets() noexcept;
+    void UpdateDescriptorSets() noexcept;
+
+    bool CreatePipelines() noexcept;
+    bool CreateFramebuffers() noexcept;
+    void DestroyFramebuffers() noexcept;
+
+    VkShaderModule CreateShaderModule(const uint32_t* code, size_t sizeBytes) noexcept;
+
+    VulkanContext*       m_context{nullptr};
+    VkDevice             m_device{VK_NULL_HANDLE};
+    VmaAllocator         m_allocator{VK_NULL_HANDLE};
+
+    VkExtent2D           m_extent{0, 0};
+    uint32_t             m_currentFrame{0};
+
+    RenderPassForward    m_renderPass{};
+    ClusteredLighting    m_clusteredLighting{};
+
+    // Pipelines & Layouts
+    VkDescriptorSetLayout m_descriptorSetLayout{VK_NULL_HANDLE};
+    VkDescriptorPool      m_descriptorPool{VK_NULL_HANDLE};
+    std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> m_descriptorSets{};
+
+    VkPipelineLayout      m_graphicsPipelineLayout{VK_NULL_HANDLE};
+    VkPipeline            m_graphicsPipeline{VK_NULL_HANDLE};
+
+    VkPipelineLayout      m_cullPipelineLayout{VK_NULL_HANDLE};
+    VkPipeline            m_cullPipeline{VK_NULL_HANDLE};
+
+    std::vector<VkFramebuffer> m_framebuffers{};
+};
+
+} // namespace client::renderer

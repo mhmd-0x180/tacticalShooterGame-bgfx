@@ -1,0 +1,91 @@
+#pragma once
+
+#include <cstdint>
+#include <array>
+#include <chrono>
+
+#include <steam/steamnetworkingsockets.h>
+#include <steam/isteamnetworkingsockets.h>
+
+#include "core/BitStream.hpp"
+#include "core/RingBuffer.hpp"
+#include "simulation/SimulationTypes.hpp"
+#include "simulation/CollisionWorld.hpp"
+#include "client/PredictionEngine.hpp"
+
+namespace client {
+
+// -----------------------------------------------------------------------------
+// Packet Type Identifiers
+// -----------------------------------------------------------------------------
+namespace PacketType {
+    inline constexpr uint8_t CLIENT_INPUT     = 1;
+    inline constexpr uint8_t SERVER_SNAPSHOT  = 2;
+}
+
+// -----------------------------------------------------------------------------
+// NetworkClient: 128 Hz GNS Client with Redundant Input Packing and Rollback
+// -----------------------------------------------------------------------------
+class NetworkClient {
+public:
+    static constexpr size_t CMD_HISTORY_CAPACITY = 256;
+
+    NetworkClient() noexcept = default;
+    ~NetworkClient() noexcept;
+
+    // Non-copyable
+    NetworkClient(const NetworkClient&) = delete;
+    NetworkClient& operator=(const NetworkClient&) = delete;
+
+    /// Connects to authoritative dedicated server (e.g. 127.0.0.1:27015).
+    bool Connect(const char* ipAddress = "127.0.0.1", uint16_t port = 27015) noexcept;
+
+    /// Disconnects and shuts down connection socket.
+    void Disconnect() noexcept;
+
+    /// Ingests incoming snapshot packets and triggers prediction reconciliation.
+    void PollIncomingPackets() noexcept;
+
+    /// Serializes current UserCommand + 2 redundant historical commands and transmits via UnreliableNoDelay.
+    void SendTickInput(const simulation::UserCommand& currentCmd) noexcept;
+
+    /// Sets the collision world used for local client prediction & rollback re-simulation.
+    void SetCollisionWorld(const simulation::CollisionWorld* world) noexcept {
+        m_predictionEngine.SetCollisionWorld(world);
+    }
+
+    [[nodiscard]] bool IsConnected() const noexcept { return m_connected; }
+    [[nodiscard]] int GetPingMs() const noexcept { return m_pingMs; }
+    [[nodiscard]] uint32_t GetMispredictionCount() const noexcept {
+        return m_predictionEngine.GetMispredictionCount();
+    }
+    [[nodiscard]] const simulation::PlayerStateHot& GetPredictedState() const noexcept {
+        return m_predictionEngine.GetPredictedState();
+    }
+
+    void SetLocalPredictedState(const simulation::PlayerStateHot& state) noexcept {
+        m_predictionEngine.Initialize(state);
+    }
+
+    /// Advances local prediction for the current tick.
+    const simulation::PlayerStateHot& PredictLocalTick(const simulation::UserCommand& cmd) noexcept {
+        return m_predictionEngine.PredictTick(cmd);
+    }
+
+private:
+    void HandleSnapshotPacket(const uint8_t* data, size_t sizeBytes) noexcept;
+
+    HSteamNetConnection                          m_connection{k_HSteamNetConnection_Invalid};
+    ISteamNetworkingSockets*                     m_netSockets{nullptr};
+    bool                                         m_connected{false};
+    int                                          m_pingMs{0};
+
+    PredictionEngine                             m_predictionEngine{};
+    core::RingBuffer<simulation::UserCommand, CMD_HISTORY_CAPACITY> m_cmdHistory{};
+
+    uint32_t m_lastSentSeq{0};
+    uint32_t m_lastLoggedMispredictions{0};
+    std::chrono::steady_clock::time_point m_lastPingLogTime{};
+};
+
+} // namespace client
