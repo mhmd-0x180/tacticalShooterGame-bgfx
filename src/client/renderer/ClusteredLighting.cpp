@@ -28,28 +28,29 @@ bool CreateBuffer(
     res.size = size;
     res.mappedData = nullptr;
 
+    VmaAllocationInfo allocResultInfo{};
     const VkResult result = vmaCreateBuffer(
         allocator,
         &bufferInfo,
         &allocInfo,
         &res.buffer,
         &res.allocation,
-        nullptr
+        &allocResultInfo
     );
+
+    if (result == VK_SUCCESS && (allocFlags & VMA_ALLOCATION_CREATE_MAPPED_BIT)) {
+        res.mappedData = allocResultInfo.pMappedData;
+    }
 
     return result == VK_SUCCESS;
 }
 
 void DestroyBuffer(VmaAllocator allocator, ClusteredLighting::BufferResource& res) noexcept {
-    if (res.mappedData != nullptr && res.allocation != VK_NULL_HANDLE) {
-        vmaUnmapMemory(allocator, res.allocation);
-        res.mappedData = nullptr;
-    }
-
     if (res.buffer != VK_NULL_HANDLE && res.allocation != VK_NULL_HANDLE) {
         vmaDestroyBuffer(allocator, res.buffer, res.allocation);
         res.buffer     = VK_NULL_HANDLE;
         res.allocation = VK_NULL_HANDLE;
+        res.mappedData = nullptr;
         res.size       = 0;
     }
 }
@@ -84,9 +85,6 @@ void ClusteredLighting::Init(
         std::cerr << "[ClusteredLighting] Failed to allocate persistent PointLight buffer!" << std::endl;
         return;
     }
-
-    // Map memory permanently
-    vmaMapMemory(m_allocator, m_lightBuffer.allocation, &m_lightBuffer.mappedData);
 
     // 2. Global Light Index Atomic Counter (Device-local uint32_t)
     constexpr VkDeviceSize counterBufferSize = sizeof(uint32_t);
@@ -129,37 +127,43 @@ void ClusteredLighting::AllocateGridDependentBuffers() noexcept {
 
     // 1. clusterAABBBuffer (Device-local view-space bounding boxes)
     const VkDeviceSize clusterAABBSize = m_clusterCount * sizeof(ClusterAABB);
-    CreateBuffer(
+    if (!CreateBuffer(
         m_allocator,
         clusterAABBSize,
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
         VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
         0,
         m_clusterAABBBuffer
-    );
+    )) {
+        std::cerr << "[ClusteredLighting] Failed to allocate clusterAABBBuffer (" << clusterAABBSize << " bytes)!" << std::endl;
+    }
 
     // 2. lightGridBuffer (LightGrid struct: offset + count per cluster)
     const VkDeviceSize lightGridSize = m_clusterCount * sizeof(LightGrid);
-    CreateBuffer(
+    if (!CreateBuffer(
         m_allocator,
         lightGridSize,
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
         VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
         0,
         m_lightGridBuffer
-    );
+    )) {
+        std::cerr << "[ClusteredLighting] Failed to allocate lightGridBuffer (" << lightGridSize << " bytes)!" << std::endl;
+    }
 
     // 3. globalLightIndexListBuffer (Cluster-culled dynamic light indices)
     const VkDeviceSize globalIndexListSize = static_cast<VkDeviceSize>(m_clusterCount) *
                                              MAX_LIGHTS_PER_CLUSTER * sizeof(uint32_t);
-    CreateBuffer(
+    if (!CreateBuffer(
         m_allocator,
         globalIndexListSize,
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
         VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
         0,
         m_globalLightIndexListBuffer
-    );
+    )) {
+        std::cerr << "[ClusteredLighting] Failed to allocate globalLightIndexListBuffer (" << globalIndexListSize << " bytes)!" << std::endl;
+    }
 }
 
 void ClusteredLighting::FreeGridDependentBuffers() noexcept {

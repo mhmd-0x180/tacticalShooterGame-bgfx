@@ -6,10 +6,25 @@
 #include <algorithm>
 #include <cstring>
 
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wsign-conversion"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wunused-variable"
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#pragma GCC diagnostic ignored "-Wpedantic"
+#pragma GCC diagnostic ignored "-Wshadow"
+#endif
+
 #define VMA_IMPLEMENTATION
 #define VMA_STATIC_VULKAN_FUNCTIONS 0
 #define VMA_DYNAMIC_VULKAN_FUNCTIONS 1
 #include <vk_mem_alloc.h>
+
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 namespace client::renderer {
 
@@ -315,19 +330,48 @@ bool VulkanContext::CreateSwapchain(int width, int height) noexcept {
         }
     }
 
-    // 2. Ultra Low-Latency Presentation Mode: Prefer Mailbox (Triple-buffer, zero tearing, lowest latency)
+    // 2. Presentation Mode Selection
+    // - Unlocked FPS: VK_PRESENT_MODE_IMMEDIATE_KHR (uncapped framerate, zero V-blank wait, minimal input latency)
+    // - Locked FPS:   VK_PRESENT_MODE_MAILBOX_KHR (tear-free triple buffering) or VK_PRESENT_MODE_FIFO_KHR (standard VSync)
     uint32_t presentModeCount = 0;
     vkGetPhysicalDeviceSurfacePresentModesKHR(m_physicalDevice, m_surface, &presentModeCount, nullptr);
     std::vector<VkPresentModeKHR> presentModes(presentModeCount);
     vkGetPhysicalDeviceSurfacePresentModesKHR(m_physicalDevice, m_surface, &presentModeCount, presentModes.data());
 
     VkPresentModeKHR chosenPresentMode = VK_PRESENT_MODE_FIFO_KHR; // Guaranteed baseline
-    for (const auto& mode : presentModes) {
-        if (mode == VK_PRESENT_MODE_MAILBOX_KHR) {
-            chosenPresentMode = VK_PRESENT_MODE_MAILBOX_KHR;
-            break;
+
+    if (m_unlockedFps) {
+        bool hasImmediate = false;
+        for (const auto& mode : presentModes) {
+            if (mode == VK_PRESENT_MODE_IMMEDIATE_KHR) {
+                chosenPresentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+                hasImmediate = true;
+                break;
+            }
+        }
+        if (!hasImmediate) {
+            for (const auto& mode : presentModes) {
+                if (mode == VK_PRESENT_MODE_MAILBOX_KHR) {
+                    chosenPresentMode = VK_PRESENT_MODE_MAILBOX_KHR;
+                    break;
+                }
+            }
+        }
+    } else {
+        for (const auto& mode : presentModes) {
+            if (mode == VK_PRESENT_MODE_MAILBOX_KHR) {
+                chosenPresentMode = VK_PRESENT_MODE_MAILBOX_KHR;
+                break;
+            }
         }
     }
+
+    std::cout << "[VulkanContext] Swapchain Present Mode: "
+              << (chosenPresentMode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "VK_PRESENT_MODE_IMMEDIATE_KHR (Unlocked / Zero VSync Latency)" :
+                  chosenPresentMode == VK_PRESENT_MODE_MAILBOX_KHR   ? "VK_PRESENT_MODE_MAILBOX_KHR (VSync Locked to Refresh Rate)" :
+                  chosenPresentMode == VK_PRESENT_MODE_FIFO_KHR      ? "VK_PRESENT_MODE_FIFO_KHR (VSync Locked to Refresh Rate)" :
+                  "VK_PRESENT_MODE_OTHER")
+              << std::endl;
 
     // 3. Swapchain Extent
     VkExtent2D extent;

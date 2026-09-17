@@ -5,7 +5,7 @@
 
 #include "core/RingBuffer.hpp"
 #include "simulation/SimulationTypes.hpp"
-#include "simulation/KinematicMover.hpp"
+#include "simulation/PlayerController.hpp"
 #include "simulation/CollisionWorld.hpp"
 
 namespace client {
@@ -49,11 +49,13 @@ public:
     ) noexcept;
 
     /// Reconciles authoritative server updates:
+    /// - Verifies stateHash against server's authoritative state hash and dumps mismatch diff if desynced.
     /// - Evaluates divergence between predicted position at ackSequence and authoritativeState.position.
     /// - If divergence > 0.01 units, snaps to authoritative and re-simulates all pending unacknowledged commands.
     void OnServerSnapshotReceived(
         const simulation::PlayerStateHot& authoritativeState,
-        uint32_t ackSequence
+        uint32_t ackSequence,
+        uint64_t serverStateHash = 0
     ) noexcept;
 
     [[nodiscard]] const simulation::PlayerStateHot& GetPredictedState() const noexcept {

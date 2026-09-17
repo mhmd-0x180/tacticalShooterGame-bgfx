@@ -1,7 +1,11 @@
 #include "ClientApp.hpp"
+#include "core/CrashHandler.hpp"
 #include <iostream>
 
 int main(int argc, char* argv[]) {
+    // 0. Initialize comprehensive Windows crash and minidump handler
+    core::CrashHandler::Init();
+
     (void)argc;
     (void)argv;
 

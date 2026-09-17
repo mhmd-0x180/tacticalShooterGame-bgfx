@@ -8,14 +8,25 @@
 #include <cstdint>
 #include <bit>
 
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wsign-conversion"
+#endif
 #include <steam/steamnetworkingsockets.h>
 #include <steam/isteamnetworkingsockets.h>
+#include <steam/isteamnetworkingutils.h>
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
+#include "core/CrashHandler.hpp"
+#include "core/StateVerification.hpp"
 #include "core/BitStream.hpp"
 #include "core/RingBuffer.hpp"
 #include "simulation/SimulationTypes.hpp"
 #include "simulation/CollisionWorld.hpp"
-#include "simulation/KinematicMover.hpp"
+#include "simulation/PlayerController.hpp"
 
 namespace server {
 
@@ -92,13 +103,13 @@ void InitializeArenaGeometry() {
         addQuad(minX, maxY, minZ,  minX, minY, minZ,  minX, minY, maxZ,  minX, maxY, maxZ);
     };
 
-    constexpr float halfW = 20.0f;
-    constexpr float halfL = 20.0f;
-    constexpr float height = 8.0f;
+    constexpr float halfW = 600.0f;
+    constexpr float halfL = 600.0f;
+    constexpr float height = 240.0f;
 
     // Floor (z = 0)
     addQuad(-halfW, -halfL, 0.0f,   halfW, -halfL, 0.0f,   halfW,  halfL, 0.0f,  -halfW,  halfL, 0.0f);
-    // Ceiling (z = 8)
+    // Ceiling (z = height)
     addQuad(-halfW,  halfL, height,  halfW,  halfL, height,  halfW, -halfL, height, -halfW, -halfL, height);
     // 4 Walls
     addQuad(-halfW, -halfL, 0.0f,    halfW, -halfL, 0.0f,   halfW, -halfL, height, -halfW, -halfL, height);
@@ -106,10 +117,10 @@ void InitializeArenaGeometry() {
     addQuad(-halfW,  halfL, 0.0f,   -halfW, -halfL, 0.0f,  -halfW, -halfL, height, -halfW,  halfL, height);
     addQuad( halfW, -halfL, 0.0f,    halfW,  halfL, 0.0f,   halfW,  halfL, height,  halfW, -halfL, height);
 
-    // 3 Obstacle Pillars
-    addBox(-9.5f, -7.0f, -8.5f, -6.0f, 0.0f, 5.0f);
-    addBox( 6.0f,  8.5f,  4.5f,  7.0f, 0.0f, 5.0f);
-    addBox(-1.5f,  1.5f,  8.0f, 11.5f, 0.0f, 6.0f);
+    // 3 Tactical Obstacles
+    addBox(-200.0f, -120.0f, -180.0f, -100.0f, 0.0f, 72.0f);
+    addBox( 120.0f,  200.0f,  100.0f,  180.0f, 0.0f, 72.0f);
+    addBox( -50.0f,   50.0f,  150.0f,  250.0f, 0.0f, 96.0f);
 
     g_collisionWorld.LoadStaticMesh(
         physicsVerts.data(),
@@ -152,7 +163,7 @@ void OnConnectionStatusChanged(SteamNetConnectionStatusChangedCallback_t* info) 
 
                 // Initialize spawn state
                 client.state = simulation::PlayerStateHot{};
-                client.state.position = simulation::Vec3{0.0f, -12.0f, simulation::KinematicConfig::STAND_HALF_H};
+                client.state.position = simulation::Vec3{0.0f, -200.0f, simulation::KinematicConfig::STAND_HALF_H};
                 client.state.velocity = simulation::Vec3{0.0f, 0.0f, 0.0f};
                 client.state.health   = 100;
                 client.state.armor    = 100;
@@ -257,7 +268,7 @@ void ExecuteTick(uint32_t currentTick) {
             const simulation::UserCommand cmd = client.commandQueue.Oldest();
 
             // Run deterministic kinematic mover with Jolt swept capsule collision & step-ups
-            client.state = simulation::StepPlayerPhysics(
+            client.state = simulation::StepPlayer(
                 client.state,
                 cmd,
                 g_collisionWorld,
@@ -297,6 +308,12 @@ void ExecuteTick(uint32_t currentTick) {
         writer.WriteBits(static_cast<uint16_t>(client.state.health), 16);
         writer.WriteBits(static_cast<uint16_t>(client.state.armor), 16);
         writer.WriteFlag(client.state.onGround);
+
+        // State verification 64-bit hash (FNV-1a)
+        const uint64_t stateHash = core::HashPlayerState(client.state);
+        writer.WriteBits(static_cast<uint32_t>(stateHash & 0xFFFFFFFFULL), 32);
+        writer.WriteBits(static_cast<uint32_t>((stateHash >> 32) & 0xFFFFFFFFULL), 32);
+
         writer.WriteAlign();
 
         // 3. Transmit authoritative snapshot via UnreliableNoDelay
@@ -316,6 +333,9 @@ void ExecuteTick(uint32_t currentTick) {
 // Dedicated Server Entry Point
 // -----------------------------------------------------------------------------
 int main(int argc, char* argv[]) {
+    // 0. Initialize comprehensive Windows crash and minidump handler
+    core::CrashHandler::Init();
+
     (void)argc;
     (void)argv;
 

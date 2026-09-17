@@ -16,7 +16,7 @@ bool InputManager::Initialize(const char* title, int width, int height) noexcept
     }
 
     // Force zero OS pointer acceleration / warping hints
-    SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_MODE_WARP, "0");
+    SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_WARP_MOTION, "0");
 
     // Create SDL3 Vulkan-capable window
     const SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
@@ -28,8 +28,8 @@ bool InputManager::Initialize(const char* title, int width, int height) noexcept
     }
 
     // Lock cursor and capture raw high-frequency hardware mouse deltas
-    if (!SDL_SetRelativeMouseMode(m_window, true)) {
-        std::cerr << "[InputManager] Warning: SDL_SetRelativeMouseMode failed: " << SDL_GetError() << std::endl;
+    if (!SDL_SetWindowRelativeMouseMode(m_window, true)) {
+        std::cerr << "[InputManager] Warning: SDL_SetWindowRelativeMouseMode failed: " << SDL_GetError() << std::endl;
     }
 
     m_quitRequested = false;
@@ -44,7 +44,7 @@ bool InputManager::Initialize(const char* title, int width, int height) noexcept
 
 void InputManager::Shutdown() noexcept {
     if (m_window) {
-        SDL_SetRelativeMouseMode(m_window, false);
+        SDL_SetWindowRelativeMouseMode(m_window, false);
         SDL_DestroyWindow(m_window);
         m_window = nullptr;
     }

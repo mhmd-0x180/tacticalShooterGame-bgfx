@@ -281,14 +281,30 @@ void ForwardRenderer::UpdateDescriptorSets() noexcept {
 }
 
 static std::vector<uint32_t> LoadSPIRV(const char* filepath) {
-    std::ifstream file(filepath, std::ios::ate | std::ios::binary);
-    if (!file.is_open()) return {};
+    const std::array<std::string, 6> candidatePaths = {
+        std::string(filepath),
+        std::string("shaders/") + filepath,
+        std::string("../../") + filepath,
+        std::string("../") + filepath,
+        std::string("bin/") + filepath,
+        std::string("build/bin/") + filepath
+    };
 
-    const size_t fileSize = static_cast<size_t>(file.tellg());
-    std::vector<uint32_t> buffer(fileSize / sizeof(uint32_t));
-    file.seekg(0);
-    file.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(fileSize));
-    return buffer;
+    for (const auto& path : candidatePaths) {
+        std::ifstream file(path, std::ios::ate | std::ios::binary);
+        if (file.is_open()) {
+            const auto tellPos = file.tellg();
+            if (tellPos <= 0) continue;
+            const size_t fileSize = static_cast<size_t>(tellPos);
+            std::vector<uint32_t> buffer(fileSize / sizeof(uint32_t));
+            file.seekg(0);
+            file.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(fileSize));
+            return buffer;
+        }
+    }
+
+    std::cerr << "[ForwardRenderer] Fatal Error: Could not locate SPIR-V shader: " << filepath << std::endl;
+    return {};
 }
 
 VkShaderModule ForwardRenderer::CreateShaderModule(const uint32_t* code, size_t sizeBytes) noexcept {
@@ -324,19 +340,30 @@ bool ForwardRenderer::CreatePipelines() noexcept {
     }
 
     const auto cullSpv = LoadSPIRV("shaders/cluster_cull.comp.spv");
-    if (!cullSpv.empty()) {
-        VkShaderModule cullModule = CreateShaderModule(cullSpv.data(), cullSpv.size() * sizeof(uint32_t));
+    if (cullSpv.empty()) {
+        std::cerr << "[ForwardRenderer] Failed to load compute shader: shaders/cluster_cull.comp.spv" << std::endl;
+        return false;
+    }
 
-        VkComputePipelineCreateInfo computePipelineInfo{};
-        computePipelineInfo.sType  = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-        computePipelineInfo.layout = m_cullPipelineLayout;
-        computePipelineInfo.stage.sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        computePipelineInfo.stage.stage  = VK_SHADER_STAGE_COMPUTE_BIT;
-        computePipelineInfo.stage.module = cullModule;
-        computePipelineInfo.stage.pName  = "main";
+    VkShaderModule cullModule = CreateShaderModule(cullSpv.data(), cullSpv.size() * sizeof(uint32_t));
+    if (cullModule == VK_NULL_HANDLE) {
+        return false;
+    }
 
-        vkCreateComputePipelines(m_device, VK_NULL_HANDLE, 1, &computePipelineInfo, nullptr, &m_cullPipeline);
-        vkDestroyShaderModule(m_device, cullModule, nullptr);
+    VkComputePipelineCreateInfo computePipelineInfo{};
+    computePipelineInfo.sType  = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+    computePipelineInfo.layout = m_cullPipelineLayout;
+    computePipelineInfo.stage.sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    computePipelineInfo.stage.stage  = VK_SHADER_STAGE_COMPUTE_BIT;
+    computePipelineInfo.stage.module = cullModule;
+    computePipelineInfo.stage.pName  = "main";
+
+    const VkResult compRes = vkCreateComputePipelines(m_device, VK_NULL_HANDLE, 1, &computePipelineInfo, nullptr, &m_cullPipeline);
+    vkDestroyShaderModule(m_device, cullModule, nullptr);
+
+    if (compRes != VK_SUCCESS) {
+        std::cerr << "[ForwardRenderer] Failed to create compute pipeline! Result: " << compRes << std::endl;
+        return false;
     }
 
     // -------------------------------------------------------------------------
@@ -399,7 +426,7 @@ bool ForwardRenderer::CreatePipelines() noexcept {
     VkPipelineRasterizationStateCreateInfo rasterizer{};
     rasterizer.sType       = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
     rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
-    rasterizer.cullMode    = VK_CULL_MODE_BACK_BIT;
+    rasterizer.cullMode    = VK_CULL_MODE_NONE; // Disable backface culling to ensure imported models are visible from all angles
     rasterizer.frontFace   = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     rasterizer.lineWidth   = 1.0f;
 
@@ -427,41 +454,54 @@ bool ForwardRenderer::CreatePipelines() noexcept {
     const auto vertSpv = LoadSPIRV("shaders/forward_opaque.vert.spv");
     const auto fragSpv = LoadSPIRV("shaders/forward_opaque.frag.spv");
 
-    if (!vertSpv.empty() && !fragSpv.empty()) {
-        VkShaderModule vertModule = CreateShaderModule(vertSpv.data(), vertSpv.size() * sizeof(uint32_t));
-        VkShaderModule fragModule = CreateShaderModule(fragSpv.data(), fragSpv.size() * sizeof(uint32_t));
+    if (vertSpv.empty() || fragSpv.empty()) {
+        std::cerr << "[ForwardRenderer] Failed to load vertex/fragment shaders for forward pass!" << std::endl;
+        return false;
+    }
 
-        VkPipelineShaderStageCreateInfo stages[2]{};
-        stages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        stages[0].stage  = VK_SHADER_STAGE_VERTEX_BIT;
-        stages[0].module = vertModule;
-        stages[0].pName  = "main";
+    VkShaderModule vertModule = CreateShaderModule(vertSpv.data(), vertSpv.size() * sizeof(uint32_t));
+    VkShaderModule fragModule = CreateShaderModule(fragSpv.data(), fragSpv.size() * sizeof(uint32_t));
+    if (vertModule == VK_NULL_HANDLE || fragModule == VK_NULL_HANDLE) {
+        if (vertModule != VK_NULL_HANDLE) vkDestroyShaderModule(m_device, vertModule, nullptr);
+        if (fragModule != VK_NULL_HANDLE) vkDestroyShaderModule(m_device, fragModule, nullptr);
+        return false;
+    }
 
-        stages[1].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        stages[1].stage  = VK_SHADER_STAGE_FRAGMENT_BIT;
-        stages[1].module = fragModule;
-        stages[1].pName  = "main";
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    stages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[0].stage  = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = vertModule;
+    stages[0].pName  = "main";
 
-        VkGraphicsPipelineCreateInfo pipelineInfo{};
-        pipelineInfo.sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-        pipelineInfo.stageCount          = 2;
-        pipelineInfo.pStages             = stages;
-        pipelineInfo.pVertexInputState   = &vertexInput;
-        pipelineInfo.pInputAssemblyState = &inputAssembly;
-        pipelineInfo.pViewportState      = &viewportState;
-        pipelineInfo.pRasterizationState = &rasterizer;
-        pipelineInfo.pMultisampleState   = &multisampling;
-        pipelineInfo.pDepthStencilState  = &depthStencil;
-        pipelineInfo.pColorBlendState    = &colorBlending;
-        pipelineInfo.pDynamicState       = &dynamicState;
-        pipelineInfo.layout              = m_graphicsPipelineLayout;
-        pipelineInfo.renderPass          = m_renderPass.GetRenderPass();
-        pipelineInfo.subpass             = 0;
+    stages[1].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[1].stage  = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = fragModule;
+    stages[1].pName  = "main";
 
-        vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &m_graphicsPipeline);
+    VkGraphicsPipelineCreateInfo pipelineInfo{};
+    pipelineInfo.sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    pipelineInfo.stageCount          = 2;
+    pipelineInfo.pStages             = stages;
+    pipelineInfo.pVertexInputState   = &vertexInput;
+    pipelineInfo.pInputAssemblyState = &inputAssembly;
+    pipelineInfo.pViewportState      = &viewportState;
+    pipelineInfo.pRasterizationState = &rasterizer;
+    pipelineInfo.pMultisampleState   = &multisampling;
+    pipelineInfo.pDepthStencilState  = &depthStencil;
+    pipelineInfo.pColorBlendState    = &colorBlending;
+    pipelineInfo.pDynamicState       = &dynamicState;
+    pipelineInfo.layout              = m_graphicsPipelineLayout;
+    pipelineInfo.renderPass          = m_renderPass.GetRenderPass();
+    pipelineInfo.subpass             = 0;
 
-        vkDestroyShaderModule(m_device, vertModule, nullptr);
-        vkDestroyShaderModule(m_device, fragModule, nullptr);
+    const VkResult graphRes = vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &m_graphicsPipeline);
+
+    vkDestroyShaderModule(m_device, vertModule, nullptr);
+    vkDestroyShaderModule(m_device, fragModule, nullptr);
+
+    if (graphRes != VK_SUCCESS) {
+        std::cerr << "[ForwardRenderer] Failed to create graphics pipeline! Result: " << graphRes << std::endl;
+        return false;
     }
 
     return true;
@@ -517,7 +557,10 @@ void ForwardRenderer::RenderFrame(
     const Camera& cam,
     const MeshBuffer& testArena,
     const PointLight* lights,
-    uint32_t lightCount
+    uint32_t lightCount,
+    const DirectionalLight* dirLight,
+    std::function<void(VkCommandBuffer, VkPipelineLayout)> onRenderViewModel,
+    std::function<void()> onRenderUI
 ) noexcept {
     // Synchronize and stream dynamic lights into persistently mapped VMA buffer
     if (lights && lightCount > 0) {
@@ -620,7 +663,7 @@ void ForwardRenderer::RenderFrame(
     rpInfo.renderArea.extent = m_extent;
 
     const VkClearValue clearValues[2] = {
-        {{{0.02f, 0.025f, 0.035f, 1.0f}}}, // Color Clear
+        {{{0.14f, 0.18f, 0.26f, 1.0f}}}, // Sky horizon clear color
         {1.0f, 0}                           // Depth Clear
     };
     rpInfo.clearValueCount = 2;
@@ -659,19 +702,48 @@ void ForwardRenderer::RenderFrame(
         SetIdentity(scenePC.modelMatrix);
         std::memcpy(scenePC.viewMatrix, view, sizeof(view));
 
-        scenePC.ambientColor[0] = 0.25f;
-        scenePC.ambientColor[1] = 0.28f;
-        scenePC.ambientColor[2] = 0.32f;
-        scenePC.ambientColor[3] = 1.0f;
+        // Sky ambient fill light
+        scenePC.ambientColor[0] = 0.72f;
+        scenePC.ambientColor[1] = 0.76f;
+        scenePC.ambientColor[2] = 0.85f;
+        scenePC.ambientColor[3] = 4.0f; // Ambient intensity multiplier
 
-        scenePC.screenResolution[0] = static_cast<float>(m_extent.width);
-        scenePC.screenResolution[1] = static_cast<float>(m_extent.height);
+        // Directional Sun Light transformed into View Space
+        if (dirLight && dirLight->intensity > 0.001f) {
+            const simulation::Vec3 sunWorld = dirLight->direction.Normalized();
+            const float sunVx = view[0] * sunWorld.x + view[4] * sunWorld.y + view[8]  * sunWorld.z;
+            const float sunVy = view[1] * sunWorld.x + view[5] * sunWorld.y + view[9]  * sunWorld.z;
+            const float sunVz = view[2] * sunWorld.x + view[6] * sunWorld.y + view[10] * sunWorld.z;
+            const simulation::Vec3 sunView = simulation::Vec3{sunVx, sunVy, sunVz}.Normalized();
+
+            scenePC.sunDirection[0] = sunView.x;
+            scenePC.sunDirection[1] = sunView.y;
+            scenePC.sunDirection[2] = sunView.z;
+            scenePC.sunDirection[3] = dirLight->intensity;
+
+            scenePC.sunColor[0] = dirLight->color.x;
+            scenePC.sunColor[1] = dirLight->color.y;
+            scenePC.sunColor[2] = dirLight->color.z;
+            scenePC.sunColor[3] = dirLight->specularFactor;
+        } else {
+            scenePC.sunDirection[0] = 0.0f;
+            scenePC.sunDirection[1] = 1.0f;
+            scenePC.sunDirection[2] = 0.0f;
+            scenePC.sunDirection[3] = 0.0f;
+
+            scenePC.sunColor[0] = 0.0f;
+            scenePC.sunColor[1] = 0.0f;
+            scenePC.sunColor[2] = 0.0f;
+            scenePC.sunColor[3] = 0.0f;
+        }
+
         scenePC.zNear = cam.zNear;
         scenePC.zFar  = cam.zFar;
-        scenePC.gridDimensions[0] = m_clusteredLighting.GetGridDimX();
-        scenePC.gridDimensions[1] = m_clusteredLighting.GetGridDimY();
-        scenePC.gridDimensions[2] = m_clusteredLighting.GetGridDimZ();
-        scenePC.gridDimensions[3] = 0;
+        const uint32_t dimX = m_clusteredLighting.GetGridDimX();
+        const uint32_t dimY = m_clusteredLighting.GetGridDimY();
+        const uint32_t dimZ = m_clusteredLighting.GetGridDimZ();
+        scenePC.gridDimPackedX = (dimX & 0xFFFFu) | ((dimY & 0xFFFFu) << 16u);
+        scenePC.gridDimPackedZ = dimZ;
 
         vkCmdPushConstants(
             cmd,
@@ -686,7 +758,17 @@ void ForwardRenderer::RenderFrame(
         testArena.Draw(cmd);
     }
 
-    // 8. End Render Pass (hardware resolves 4x MSAA directly into swapchain)
+    // 7b. Draw First-Person ViewModel (In-pass depth clear & isolated FOV)
+    if (onRenderViewModel) {
+        onRenderViewModel(cmd, m_graphicsPipelineLayout);
+    }
+
+    // 8. Draw RmlUi / Tactical HUD overlay within multisampled subpass
+    if (onRenderUI) {
+        onRenderUI();
+    }
+
+    // 9. End Render Pass (hardware resolves 4x MSAA directly into swapchain)
     vkCmdEndRenderPass(cmd);
 }
 

@@ -1,4 +1,5 @@
 #include "PredictionEngine.hpp"
+#include "core/StateVerification.hpp"
 #include <iostream>
 
 namespace client {
@@ -39,7 +40,7 @@ const simulation::PlayerStateHot& PredictionEngine::PredictTick(
     const simulation::CollisionWorld& world = GetWorldOrFallback(m_world);
 
     // 1. Advance predicted state using pure deterministic simulation
-    m_predictedState = simulation::StepPlayerPhysics(m_predictedState, cmd, world, dt);
+    m_predictedState = simulation::StepPlayer(m_predictedState, cmd, world, dt);
 
     // 2. Record command and predicted state into the circular history buffer
     PredictionEntry entry;
@@ -56,7 +57,8 @@ const simulation::PlayerStateHot& PredictionEngine::PredictTick(
 
 void PredictionEngine::OnServerSnapshotReceived(
     const simulation::PlayerStateHot& authoritativeState,
-    uint32_t ackSequence
+    uint32_t ackSequence,
+    uint64_t serverStateHash
 ) noexcept {
     m_lastAuthoritativeState = authoritativeState;
 
@@ -80,6 +82,18 @@ void PredictionEngine::OnServerSnapshotReceived(
 
     m_lastAckSequence = ackSequence;
 
+    // -------------------------------------------------------------------------
+    // Verification Hook: Compare predicted state hash against server authoritative hash
+    // -------------------------------------------------------------------------
+    if (serverStateHash != 0) {
+        core::VerifyState(
+            ackSequence,
+            serverStateHash,
+            ackEntry.predictedState,
+            authoritativeState
+        );
+    }
+
     // Measure position error between local prediction and authoritative server truth
     const simulation::Vec3 posDelta = ackEntry.predictedState.position - authoritativeState.position;
     const float driftDistanceSq = posDelta.LengthSq();
@@ -101,7 +115,7 @@ void PredictionEngine::OnServerSnapshotReceived(
         for (uint32_t seq = ackSequence + 1; seq <= m_latestSequence; ++seq) {
             PredictionEntry& pending = m_history[seq];
             if (pending.valid && pending.sequence == seq) {
-                replayState = simulation::StepPlayerPhysics(
+                replayState = simulation::StepPlayer(
                     replayState,
                     pending.cmd,
                     world,

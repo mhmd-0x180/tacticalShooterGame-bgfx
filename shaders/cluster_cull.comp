@@ -108,6 +108,15 @@ void main() {
         const vec3 aabbMin = aabb.minPoint.xyz;
         const vec3 aabbMax = aabb.maxPoint.xyz;
 
+        // Skip degenerate, inverted, or uninitialized cluster bounds
+        if (aabbMin.x >= aabbMax.x || aabbMin.y >= aabbMax.y || aabbMin.z >= aabbMax.z) {
+            LightGrid emptyEntry;
+            emptyEntry.offset = 0;
+            emptyEntry.count  = 0;
+            lightGrid[clusterIndex] = emptyEntry;
+            continue;
+        }
+
         // Thread-local array for visible light indices
         uint visibleLights[MAX_LIGHTS_PER_CLUSTER];
         uint visibleCount = 0;
@@ -128,14 +137,19 @@ void main() {
             }
         }
 
-        // Reserve contiguous slot in the global light index list via atomicAdd
+        // Reserve contiguous slot in the global light index list via atomicAdd with strict capacity clamping
+        const uint maxGlobalIndices = pc.gridDimensions.x * pc.gridDimensions.y * pc.gridDimensions.z * MAX_LIGHTS_PER_CLUSTER;
         uint globalOffset = 0;
         if (visibleCount > 0) {
             globalOffset = atomicAdd(globalIndexCounter, visibleCount);
 
-            // Copy thread-local indices into the global index list
-            for (uint j = 0; j < visibleCount; ++j) {
-                globalLightIndexList[globalOffset + j] = visibleLights[j];
+            if (globalOffset + visibleCount <= maxGlobalIndices) {
+                // Copy thread-local indices into the global index list
+                for (uint j = 0; j < visibleCount; ++j) {
+                    globalLightIndexList[globalOffset + j] = visibleLights[j];
+                }
+            } else {
+                visibleCount = 0;
             }
         }
 

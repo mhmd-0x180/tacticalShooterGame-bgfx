@@ -1,7 +1,17 @@
 #pragma once
 
 #include <volk.h>
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wsign-conversion"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#endif
 #include <vk_mem_alloc.h>
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 
@@ -52,6 +62,11 @@ public:
     /// Handles window resizing by re-creating swapchain with mailbox presentation mode.
     bool RecreateSwapchain(int width, int height) noexcept;
 
+    /// Sets whether framerate is unlocked (VK_PRESENT_MODE_IMMEDIATE_KHR)
+    /// or locked/vsynced (VK_PRESENT_MODE_MAILBOX_KHR / VK_PRESENT_MODE_FIFO_KHR).
+    void SetUnlockedFps(bool unlocked) noexcept { m_unlockedFps = unlocked; }
+    [[nodiscard]] bool IsFpsUnlocked() const noexcept { return m_unlockedFps; }
+
     [[nodiscard]] VkInstance GetInstance() const noexcept { return m_instance; }
     [[nodiscard]] VkPhysicalDevice GetPhysicalDevice() const noexcept { return m_physicalDevice; }
     [[nodiscard]] VkDevice GetDevice() const noexcept { return m_device; }
@@ -88,6 +103,7 @@ private:
 
     SwapchainDetails   m_swapchain{};
     SDL_Window*        m_window{nullptr};
+    bool               m_unlockedFps{true};
 };
 
 } // namespace client::renderer

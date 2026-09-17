@@ -6,6 +6,32 @@
 
 namespace client {
 
+namespace {
+    NetworkClient* s_networkClientInstance = nullptr;
+
+    void ConnectionStatusChangedCallback(SteamNetConnectionStatusChangedCallback_t* pInfo) {
+        if (!s_networkClientInstance) return;
+
+        switch (pInfo->m_info.m_eState) {
+            case k_ESteamNetworkingConnectionState_Connecting:
+                std::cout << "[NetworkClient] Connection handshake initiated..." << std::endl;
+                break;
+            case k_ESteamNetworkingConnectionState_Connected:
+                std::cout << "[NetworkClient] Successfully connected to dedicated server!" << std::endl;
+                s_networkClientInstance->SetConnected(true);
+                break;
+            case k_ESteamNetworkingConnectionState_ProblemDetectedLocally:
+            case k_ESteamNetworkingConnectionState_ClosedByPeer:
+                std::cout << "[NetworkClient] Dedicated server is offline ("
+                          << pInfo->m_info.m_szEndDebug << "). Running in offline practice mode." << std::endl;
+                s_networkClientInstance->Disconnect();
+                break;
+            default:
+                break;
+        }
+    }
+} // anonymous namespace
+
 NetworkClient::~NetworkClient() noexcept {
     Disconnect();
 }
@@ -23,20 +49,24 @@ bool NetworkClient::Connect(const char* ipAddress, uint16_t port) noexcept {
         return false;
     }
 
+    s_networkClientInstance = this;
+    m_connected = false;
+
     SteamNetworkingIPAddr serverAddr;
     serverAddr.Clear();
     serverAddr.ParseString(ipAddress);
     serverAddr.m_port = port;
 
     SteamNetworkingConfigValue_t opt;
-    m_connection = m_netSockets->ConnectByIPAddress(serverAddr, 0, nullptr);
+    opt.SetPtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged, reinterpret_cast<void*>(ConnectionStatusChangedCallback));
+
+    m_connection = m_netSockets->ConnectByIPAddress(serverAddr, 1, &opt);
 
     if (m_connection == k_HSteamNetConnection_Invalid) {
-        std::cerr << "[NetworkClient] Failed to create connection to " << ipAddress << ":" << port << std::endl;
+        std::cerr << "[NetworkClient] Failed to initiate connection to " << ipAddress << ":" << port << std::endl;
         return false;
     }
 
-    m_connected = true;
     m_lastPingLogTime = std::chrono::steady_clock::now();
     std::cout << "[NetworkClient] Connecting to dedicated server at " << ipAddress << ":" << port << "..." << std::endl;
     return true;
@@ -44,14 +74,14 @@ bool NetworkClient::Connect(const char* ipAddress, uint16_t port) noexcept {
 
 void NetworkClient::Disconnect() noexcept {
     if (m_netSockets && m_connection != k_HSteamNetConnection_Invalid) {
-        m_netSockets->CloseConnection(m_connection, 0, "Client disconnecting", true);
+        m_netSockets->CloseConnection(m_connection, 0, "Client disconnecting", false);
         m_connection = k_HSteamNetConnection_Invalid;
     }
     m_connected = false;
 }
 
 void NetworkClient::SendTickInput(const simulation::UserCommand& currentCmd) noexcept {
-    if (!m_netSockets || m_connection == k_HSteamNetConnection_Invalid) {
+    if (!m_netSockets || m_connection == k_HSteamNetConnection_Invalid || !m_connected) {
         return;
     }
 
@@ -102,11 +132,15 @@ void NetworkClient::SendTickInput(const simulation::UserCommand& currentCmd) noe
 }
 
 void NetworkClient::PollIncomingPackets() noexcept {
-    if (!m_netSockets || m_connection == k_HSteamNetConnection_Invalid) {
+    if (!m_netSockets) {
         return;
     }
 
     m_netSockets->RunCallbacks();
+
+    if (m_connection == k_HSteamNetConnection_Invalid || !m_connected) {
+        return;
+    }
 
     constexpr int MAX_MESSAGES = 32;
     ISteamNetworkingMessage* messages[MAX_MESSAGES];
@@ -193,8 +227,19 @@ void NetworkClient::HandleSnapshotPacket(const uint8_t* data, size_t sizeBytes) 
     authState.armor    = static_cast<int16_t>(reader.ReadBits(16));
     authState.onGround = reader.ReadFlag();
 
-    // Reconcile and trigger rollback if position error exceeds 0.01 units
-    m_predictionEngine.OnServerSnapshotReceived(authState, lastAckSeq);
+    // Read authoritative 64-bit stateHash if sent by server
+    uint64_t serverStateHash = 0;
+    if (reader.GetRemainingBits() >= 64) {
+        const uint32_t hashLow = reader.ReadBits(32);
+        const uint32_t hashHigh = reader.ReadBits(32);
+        serverStateHash = (static_cast<uint64_t>(hashHigh) << 32) | static_cast<uint64_t>(hashLow);
+    }
+
+    // Reconcile and trigger rollback / verification
+    m_predictionEngine.OnServerSnapshotReceived(authState, lastAckSeq, serverStateHash);
+
+    // Update server time baseline for remote entity interpolation (T_render = T_server - 2 * TICK_DELTA)
+    m_remoteEntityManager.SetServerTime(static_cast<float>(serverTick) * simulation::TICK_DELTA);
 }
 
 } // namespace client

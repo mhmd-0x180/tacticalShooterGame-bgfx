@@ -9,17 +9,19 @@ layout(location = 2) in vec2 inUV;
 layout(location = 3) in vec4 inColor;
 
 // -----------------------------------------------------------------------------
-// Push Constants (Shared Pipeline Layout)
+// Push Constants (Shared Pipeline Layout - 256 bytes)
 // -----------------------------------------------------------------------------
 layout(push_constant) uniform ScenePushConstants {
-    mat4  viewProjMatrix;   // Camera View * Projection
-    mat4  modelMatrix;      // Object World Transform
-    mat4  viewMatrix;       // Camera View Matrix (World to View)
-    vec4  ambientColor;     // Ambient light color (RGB) + intensity (A)
-    vec2  screenResolution; // Screen dimensions in pixels (width, height)
-    float zNear;            // Near clipping plane
-    float zFar;             // Far clipping plane
-    uvec3 gridDimensions;   // Clustered grid dimensions (dimX, dimY, dimZ)
+    mat4  viewProjMatrix;   // 64 bytes (0 .. 63)
+    mat4  modelMatrix;      // 64 bytes (64 .. 127)
+    mat4  viewMatrix;       // 64 bytes (128 .. 191)
+    vec4  ambientColor;     // 16 bytes (192 .. 207) - rgb: ambient, a: intensity
+    vec4  sunDirection;     // 16 bytes (208 .. 223) - xyz: view-space dir to sun, w: intensity
+    vec4  sunColor;         // 16 bytes (224 .. 239) - rgb: color, a: specularFactor
+    float zNear;            // 4 bytes  (240 .. 243)
+    float zFar;             // 4 bytes  (244 .. 247)
+    uint  gridDimPackedX;   // 4 bytes  (248 .. 251) - dimX | (dimY << 16)
+    uint  gridDimPackedZ;   // 4 bytes  (252 .. 255) - dimZ
 } pc;
 
 // -----------------------------------------------------------------------------

@@ -1,10 +1,21 @@
 #pragma once
 
 #include <volk.h>
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wsign-conversion"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#endif
 #include <vk_mem_alloc.h>
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 #include <cstdint>
 #include <vector>
 #include <array>
+#include <functional>
 
 #include "VulkanContext.hpp"
 #include "RenderPassForward.hpp"
@@ -33,18 +44,30 @@ struct Camera {
 };
 
 // -----------------------------------------------------------------------------
-// Push Constant Layouts Matching GLSL Shaders
+// Directional Sun Light Definition
+// -----------------------------------------------------------------------------
+struct DirectionalLight {
+    simulation::Vec3 direction{0.45f, -0.65f, 0.75f}; // Vector pointing TOWARDS sun (Z-Up world space)
+    float            intensity{1.5f};                 // Sunlight radiance multiplier
+    simulation::Vec3 color{1.0f, 0.97f, 0.90f};       // Warm natural sunlight RGB
+    float            specularFactor{0.25f};           // Specular highlight strength
+};
+
+// -----------------------------------------------------------------------------
+// Push Constant Layouts Matching GLSL Shaders (256 bytes)
 // -----------------------------------------------------------------------------
 struct alignas(16) ScenePushConstants {
-    float    viewProjMatrix[16];  // 64 bytes
-    float    modelMatrix[16];     // 64 bytes
-    float    viewMatrix[16];      // 64 bytes
-    float    ambientColor[4];     // 16 bytes (r, g, b, intensity)
-    float    screenResolution[2]; // 8 bytes (width, height)
-    float    zNear;               // 4 bytes
-    float    zFar;                // 4 bytes
-    uint32_t gridDimensions[4];   // 16 bytes (dimX, dimY, dimZ, pad)
-}; // Total: 240 bytes (fits standard 256-byte push constant budget)
+    float    viewProjMatrix[16];  // 64 bytes (0 .. 63)
+    float    modelMatrix[16];     // 64 bytes (64 .. 127)
+    float    viewMatrix[16];      // 64 bytes (128 .. 191)
+    float    ambientColor[4];     // 16 bytes (192 .. 207) - rgb: ambient, a: intensity
+    float    sunDirection[4];     // 16 bytes (208 .. 223) - xyz: view-space dir to sun, w: intensity
+    float    sunColor[4];         // 16 bytes (224 .. 239) - rgb: color, a: specularFactor
+    float    zNear;               // 4 bytes  (240 .. 243)
+    float    zFar;                // 4 bytes  (244 .. 247)
+    uint32_t gridDimPackedX;      // 4 bytes  (248 .. 251) - dimX | (dimY << 16)
+    uint32_t gridDimPackedZ;      // 4 bytes  (252 .. 255) - dimZ
+}; // Total: Exactly 256 bytes
 
 struct alignas(16) CullPushConstants {
     float    viewMatrix[16];    // 64 bytes
@@ -93,9 +116,13 @@ public:
         const Camera& cam,
         const MeshBuffer& testArena,
         const PointLight* lights,
-        uint32_t lightCount
+        uint32_t lightCount,
+        const DirectionalLight* dirLight = nullptr,
+        std::function<void(VkCommandBuffer, VkPipelineLayout)> onRenderViewModel = nullptr,
+        std::function<void()> onRenderUI = nullptr
     ) noexcept;
 
+    [[nodiscard]] VkPipelineLayout GetGraphicsPipelineLayout() const noexcept { return m_graphicsPipelineLayout; }
     [[nodiscard]] RenderPassForward& GetRenderPass() noexcept { return m_renderPass; }
     [[nodiscard]] ClusteredLighting& GetClusteredLighting() noexcept { return m_clusteredLighting; }
     [[nodiscard]] uint32_t GetCurrentFrame() const noexcept { return m_currentFrame; }

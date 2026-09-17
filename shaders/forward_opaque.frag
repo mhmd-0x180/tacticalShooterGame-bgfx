@@ -15,17 +15,19 @@ layout(location = 3) in vec4 vColor;      // Vertex RGBA color
 layout(location = 0) out vec4 outColor;
 
 // -----------------------------------------------------------------------------
-// Push Constants
+// Push Constants (Matching Vertex Shader - 256 bytes)
 // -----------------------------------------------------------------------------
 layout(push_constant) uniform ScenePushConstants {
-    mat4  viewProjMatrix;   // Camera View * Projection
-    mat4  modelMatrix;      // Object World Transform
-    mat4  viewMatrix;       // Camera View Matrix (World to View)
-    vec4  ambientColor;     // Ambient light color (RGB) + intensity (A)
-    vec2  screenResolution; // Screen dimensions in pixels (width, height)
-    float zNear;            // Near clipping plane
-    float zFar;             // Far clipping plane
-    uvec3 gridDimensions;   // Clustered grid dimensions (dimX, dimY, dimZ)
+    mat4  viewProjMatrix;   // 64 bytes (0 .. 63)
+    mat4  modelMatrix;      // 64 bytes (64 .. 127)
+    mat4  viewMatrix;       // 64 bytes (128 .. 191)
+    vec4  ambientColor;     // 16 bytes (192 .. 207) - rgb: ambient, a: intensity
+    vec4  sunDirection;     // 16 bytes (208 .. 223) - xyz: view-space dir to sun, w: intensity
+    vec4  sunColor;         // 16 bytes (224 .. 239) - rgb: color, a: specularFactor
+    float zNear;            // 4 bytes  (240 .. 243)
+    float zFar;             // 4 bytes  (244 .. 247)
+    uint  gridDimPackedX;   // 4 bytes  (248 .. 251) - dimX | (dimY << 16)
+    uint  gridDimPackedZ;   // 4 bytes  (252 .. 255) - dimZ
 } pc;
 
 // -----------------------------------------------------------------------------
@@ -46,50 +48,75 @@ struct LightGrid {
 // -----------------------------------------------------------------------------
 // Descriptor Bindings (Set 0)
 // -----------------------------------------------------------------------------
-// Binding 1: Dynamic PointLight list
 layout(std430, set = 0, binding = 1) readonly buffer LightBuffer {
     PointLight lights[];
 };
 
-// Binding 2: LightGrid array mapping cluster index to light range
 layout(std430, set = 0, binding = 2) readonly buffer LightGridBuffer {
     LightGrid lightGrid[];
 };
 
-// Binding 3: Global flattened list of light indices
-layout(std430, set = 0, binding = 3) readonly buffer GlobalLightIndexListBuffer {
+layout(std430, set = 0, binding = 3) readonly buffer GlobalLightIndexList {
     uint globalLightIndexList[];
 };
 
 void main() {
+    // Unpack Clustered Grid Dimensions
+    const uint gridDimX = pc.gridDimPackedX & 0xFFFFu;
+    const uint gridDimY = (pc.gridDimPackedX >> 16u) & 0xFFFFu;
+    const uint gridDimZ = pc.gridDimPackedZ;
+
     // 1. Calculate Screen-Space Tile Coordinate (X, Y) using 16x16 pixel tiles
     const uvec2 tileCoord = uvec2(gl_FragCoord.xy / 16.0);
-    const uint tileX = min(tileCoord.x, pc.gridDimensions.x - 1u);
-    const uint tileY = min(tileCoord.y, pc.gridDimensions.y - 1u);
+    const uint tileX = min(tileCoord.x, gridDimX - 1u);
+    const uint tileY = min(tileCoord.y, gridDimY - 1u);
 
     // 2. Calculate Logarithmic Depth Slice (Z) from view-space depth
-    // Formula: zSlice = floor(log(depth / zNear) / log(zFar / zNear) * NumSlices)
     const float viewDepth = clamp(abs(vViewPos.z), pc.zNear, pc.zFar);
     const float depthRatio = log(viewDepth / pc.zNear) / log(pc.zFar / pc.zNear);
-    const uint zSlice = clamp(uint(floor(depthRatio * float(pc.gridDimensions.z))), 0u, pc.gridDimensions.z - 1u);
+    const uint zSlice = clamp(uint(floor(depthRatio * float(gridDimZ))), 0u, gridDimZ - 1u);
 
     // 3. Compute 1D Flattened Cluster Grid Index
     const uint clusterIndex = tileX +
-                             (tileY   * pc.gridDimensions.x) +
-                             (zSlice * pc.gridDimensions.x * pc.gridDimensions.y);
+                             (tileY   * gridDimX) +
+                             (zSlice * gridDimX * gridDimY);
 
     // 4. Fetch LightGrid Range for this cluster
-    const LightGrid grid = lightGrid[clusterIndex];
+    const LightGrid gridEntry = lightGrid[clusterIndex];
 
-    // 5. Ambient Term (Flat baseline ambient contribution)
+    // 5. Baseline Ambient Term (Sky Fill Light)
     const vec3 ambientLight = pc.ambientColor.rgb * (pc.ambientColor.a * 0.15);
     vec3 accumulatedLight   = ambientLight * vColor.rgb;
 
     const vec3 N = normalize(vViewNormal);
 
-    // 6. Evaluate Dynamic Clustered Point Lights
-    for (uint i = 0; i < grid.count; ++i) {
-        const uint lightIndex = globalLightIndexList[grid.offset + i];
+    // 6. Directional Sun Light Evaluation (View Space)
+    const float sunIntensity = pc.sunDirection.w;
+    if (sunIntensity > 0.001) {
+        const vec3 L_sun = normalize(pc.sunDirection.xyz);
+        const float NdotL = max(dot(N, L_sun), 0.0);
+
+        // Soft half-lambert wrap (NdotL * 0.85 + 0.15) for smooth light-to-shadow gradient
+        const float wrapDiff = clamp(NdotL * 0.85 + 0.15, 0.0, 1.0);
+        const vec3 diffuseSun = pc.sunColor.rgb * (sunIntensity * wrapDiff);
+
+        // Blinn-Phong Specular Highlight
+        const vec3 V = normalize(-vViewPos);
+        const vec3 H = normalize(L_sun + V);
+        const float NdotH = max(dot(N, H), 0.0);
+        const float specFactor = pow(NdotH, 32.0) * pc.sunColor.a * step(0.01, NdotL);
+
+        accumulatedLight += (vColor.rgb * diffuseSun) + (pc.sunColor.rgb * specFactor);
+    }
+
+    // 7. Evaluate Dynamic Clustered Point Lights
+    const uint maxGlobalIndices = gridDimX * gridDimY * gridDimZ * 64u;
+    const uint lightCount = min(gridEntry.count, 64u);
+    for (uint i = 0u; i < lightCount; ++i) {
+        const uint listIdx = gridEntry.offset + i;
+        if (listIdx >= maxGlobalIndices) break;
+        const uint lightIndex = globalLightIndexList[listIdx];
+        if (lightIndex >= 256u) continue;
         const PointLight light = lights[lightIndex];
 
         // Transform light world position into View Space

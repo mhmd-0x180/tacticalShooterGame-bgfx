@@ -4,14 +4,24 @@
 #include <array>
 #include <chrono>
 
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wsign-conversion"
+#endif
 #include <steam/steamnetworkingsockets.h>
 #include <steam/isteamnetworkingsockets.h>
+#include <steam/isteamnetworkingutils.h>
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 #include "core/BitStream.hpp"
 #include "core/RingBuffer.hpp"
 #include "simulation/SimulationTypes.hpp"
 #include "simulation/CollisionWorld.hpp"
 #include "client/PredictionEngine.hpp"
+#include "client/RemoteEntityBuffer.hpp"
 
 namespace client {
 
@@ -55,6 +65,8 @@ public:
     }
 
     [[nodiscard]] bool IsConnected() const noexcept { return m_connected; }
+    void SetConnected(bool connected) noexcept { m_connected = connected; }
+    [[nodiscard]] HSteamNetConnection GetConnection() const noexcept { return m_connection; }
     [[nodiscard]] int GetPingMs() const noexcept { return m_pingMs; }
     [[nodiscard]] uint32_t GetMispredictionCount() const noexcept {
         return m_predictionEngine.GetMispredictionCount();
@@ -72,6 +84,13 @@ public:
         return m_predictionEngine.PredictTick(cmd);
     }
 
+    [[nodiscard]] RemoteEntityManager& GetRemoteEntityManager() noexcept {
+        return m_remoteEntityManager;
+    }
+    [[nodiscard]] const RemoteEntityManager& GetRemoteEntityManager() const noexcept {
+        return m_remoteEntityManager;
+    }
+
 private:
     void HandleSnapshotPacket(const uint8_t* data, size_t sizeBytes) noexcept;
 
@@ -81,6 +100,7 @@ private:
     int                                          m_pingMs{0};
 
     PredictionEngine                             m_predictionEngine{};
+    RemoteEntityManager                          m_remoteEntityManager{};
     core::RingBuffer<simulation::UserCommand, CMD_HISTORY_CAPACITY> m_cmdHistory{};
 
     uint32_t m_lastSentSeq{0};

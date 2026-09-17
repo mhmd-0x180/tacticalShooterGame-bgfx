@@ -91,19 +91,18 @@ bool MeshBuffer::Upload(
     stagingAllocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
                              VMA_ALLOCATION_CREATE_MAPPED_BIT;
 
+    VmaAllocationInfo stagingAllocResult{};
     if (vmaCreateBuffer(allocator, &stagingBufferInfo, &stagingAllocInfo,
-                        &stagingBuffer, &stagingAlloc, nullptr) != VK_SUCCESS) {
-        std::cerr << "[MeshBuffer] Failed to allocate staging buffer!" << std::endl;
+                        &stagingBuffer, &stagingAlloc, &stagingAllocResult) != VK_SUCCESS || !stagingAllocResult.pMappedData) {
+        std::cerr << "[MeshBuffer] Failed to allocate/map staging buffer!" << std::endl;
         return false;
     }
 
     // Copy CPU vertex and index data contiguously into staging memory
-    void* mappedData = nullptr;
-    vmaMapMemory(allocator, stagingAlloc, &mappedData);
+    void* mappedData = stagingAllocResult.pMappedData;
     std::memcpy(mappedData, vertices, vertexDataSize);
     std::memcpy(static_cast<uint8_t*>(mappedData) + indexOffset, indices, indexDataSize);
     vmaFlushAllocation(allocator, stagingAlloc, 0, totalSize);
-    vmaUnmapMemory(allocator, stagingAlloc);
 
     // 2. Single Combined Device-Local Vertex + Index Buffer
     VkBufferCreateInfo gpuBufferInfo{};

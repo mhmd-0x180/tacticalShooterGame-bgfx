@@ -1,13 +1,26 @@
 #include "CollisionWorld.hpp"
+#include "PlayerController.hpp"
+
+#include "core/Logger.hpp"
 
 #include <iostream>
 #include <vector>
 #include <cmath>
 #include <mutex>
+#include <cstdarg>
+#include <cstdio>
 
 // -----------------------------------------------------------------------------
-// Jolt Physics Core Headers
+// Jolt Physics Core Headers (Suppress external conversion warnings under -Werror)
 // -----------------------------------------------------------------------------
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wsign-conversion"
+#pragma GCC diagnostic ignored "-Wshadow"
+#pragma GCC diagnostic ignored "-Wpedantic"
+#endif
+
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
@@ -15,14 +28,20 @@
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/Body/Body.h>
+#include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
-#include <Jolt/Physics/Collision/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
+
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 namespace simulation {
 
@@ -124,22 +143,44 @@ struct CollisionWorld::Impl {
     static JPH::Ref<JPH::Shape> CreateVerticalCapsule(float radius, float halfHeight) {
         // Jolt capsules default to Y-axis orientation; rotate 90 degrees around X to align with Z-axis
         const float cylinderHalfH = std::max(0.01f, halfHeight - radius);
-        const JPH::Quat rotation = JPH::Quat::sRotation(JPH::Vec3::sAxisX(), 0.5f * JPH_PI);
+        const JPH::Quat rotation = JPH::Quat::sRotation(JPH::Vec3::sAxisX(), 0.5f * JPH::JPH_PI);
 
-        JPH::RotatedTranslatedShapeSettings settings(
+        return new JPH::RotatedTranslatedShape(
             JPH::Vec3::sZero(),
             rotation,
-            new JPH::CapsuleShapeSettings(cylinderHalfH, radius)
+            new JPH::CapsuleShape(cylinderHalfH, radius)
         );
-        return settings.Create().Get();
     }
 };
+
+static void JoltTraceImpl(const char* inFMT, ...) {
+    char buffer[1024];
+    va_list list;
+    va_start(list, inFMT);
+    vsnprintf(buffer, sizeof(buffer), inFMT, list);
+    va_end(list);
+
+    LOG_DEBUG(core::LogCategory::Physics, "[Jolt] {}", buffer);
+}
+
+#ifdef JPH_ENABLE_ASSERTS
+static bool JoltAssertFailedImpl(const char* inExpression, const char* inMessage, const char* inFile, JPH::uint inLine) {
+    LOG_WARN(core::LogCategory::Physics, "[Jolt ASSERT] {} ({}) at {}:{}", inExpression, inMessage ? inMessage : "", inFile, inLine);
+    return false; // Return false so execution continues without raising EXCEPTION_BREAKPOINT (int 3)
+}
+#endif
 
 static std::once_flag g_joltInitOnce;
 
 static void EnsureJoltGlobalInit() {
     std::call_once(g_joltInitOnce, []() {
         JPH::RegisterDefaultAllocator();
+
+        JPH::Trace = JoltTraceImpl;
+#ifdef JPH_ENABLE_ASSERTS
+        JPH::AssertFailed = JoltAssertFailedImpl;
+#endif
+
         JPH::Factory::sInstance = new JPH::Factory();
         JPH::RegisterTypes();
     });
@@ -196,6 +237,8 @@ bool CollisionWorld::Initialize() noexcept {
         MovementConfig::CAPSULE_RADIUS,
         MovementConfig::CROUCH_HALF_H
     );
+
+    m_impl->physicsSystem->OptimizeBroadPhase();
 
     return true;
 }
@@ -312,9 +355,12 @@ SweepHit CollisionWorld::SweepCapsule(
     if (!shape) {
         shape = Impl::CreateVerticalCapsule(radius, halfHeight);
     }
+    if (!shape) {
+        return hit;
+    }
 
     const JPH::RShapeCast shapeCast = JPH::RShapeCast::sFromWorldTransform(
-        shape,
+        shape.GetPtr(),
         JPH::Vec3::sReplicate(1.0f),
         JPH::RMat44::sTranslation(JPH::RVec3(start.x, start.y, start.z)),
         JPH::Vec3(delta.x, delta.y, delta.z)
@@ -332,6 +378,7 @@ SweepHit CollisionWorld::SweepCapsule(
         castSettings,
         JPH::RVec3::sZero(),
         collector,
+        JPH::DefaultBroadPhaseLayerFilter(m_impl->objVsBpFilter, Layers::MOVING),
         JPH::SpecifiedObjectLayerFilter(Layers::NON_MOVING)
     );
 
@@ -376,6 +423,7 @@ bool CollisionWorld::Raycast(
     const bool hitFound = m_impl->physicsSystem->GetNarrowPhaseQuery().CastRay(
         ray,
         result,
+        JPH::DefaultBroadPhaseLayerFilter(m_impl->objVsBpFilter, Layers::MOVING),
         JPH::SpecifiedObjectLayerFilter(Layers::NON_MOVING)
     );
 

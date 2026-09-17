@@ -7,15 +7,32 @@
 
 #include <SDL3/SDL.h>
 #include <volk.h>
+
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wsign-conversion"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#endif
 #include <vk_mem_alloc.h>
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 #include "renderer/VulkanContext.hpp"
 #include "renderer/ForwardRenderer.hpp"
+#include "renderer/ViewModelRenderer.hpp"
 #include "renderer/MeshBuffer.hpp"
+#include "renderer/GpuProfiler.hpp"
+#include "renderer/RmlUiRenderInterface.hpp"
+#include "ui/TelemetryHUD.hpp"
+#include "PerformanceMetrics.hpp"
 #include "simulation/SimulationTypes.hpp"
 #include "simulation/CollisionWorld.hpp"
-#include "simulation/KinematicMover.hpp"
+#include "simulation/PlayerController.hpp"
 #include "core/RingBuffer.hpp"
+#include "NetworkClient.hpp"
 
 namespace client {
 
@@ -31,24 +48,36 @@ public:
     ClientApp(const ClientApp&) = delete;
     ClientApp& operator=(const ClientApp&) = delete;
 
-    /// Initializes SDL3 window, Vulkan 1.3 Forward+ pipeline, Jolt collision world, and arena mesh.
+    /// Initializes SDL3 window, Vulkan 1.3 Forward+ pipeline, Jolt collision world, RmlUi HUD, and arena mesh.
     bool Initialize(const char* title = "128-Tick Tactical Shooter", int width = 1920, int height = 1080) noexcept;
 
     /// Runs the main decoupled render & 128 Hz simulation loop.
     void Run() noexcept;
 
-    /// Graceful cleanup of graphics, window, and physics allocations.
+    /// Graceful cleanup of graphics, window, UI, and physics allocations.
     void Shutdown() noexcept;
+
+    /// Sets active FPS limit (240 by default, 0 = unlimited).
+    void SetFpsLimit(int limit) noexcept { m_fpsLimit = limit; }
+    [[nodiscard]] int GetFpsLimit() const noexcept { return m_fpsLimit; }
+
+    /// Freecam / Fly Mode controls (6-DOF flight camera)
+    void ToggleFreeCam() noexcept;
+    void SetFreeCam(bool enabled) noexcept;
+    [[nodiscard]] bool IsFreeCam() const noexcept { return m_freeCamMode; }
+    void TeleportToMapCenter() noexcept;
 
 private:
     void ProcessInput(float dt) noexcept;
     void UpdateSimulation(float frameTime) noexcept;
     void Render(float renderAlpha) noexcept;
     void HandleResize(int newWidth, int newHeight) noexcept;
+    void ToggleFpsLock() noexcept;
 
     // Window & OS
     SDL_Window*                         m_window{nullptr};
     bool                                m_running{false};
+    bool                                m_isShutdown{false};
     int                                 m_windowWidth{1920};
     int                                 m_windowHeight{1080};
 
@@ -59,10 +88,28 @@ private:
 
     // Subsystem Components
     renderer::VulkanContext             m_vulkanContext{};
-    renderer::ForwardRenderer          m_forwardRenderer{};
+    renderer::ForwardRenderer           m_forwardRenderer{};
+    renderer::ViewModelRenderer         m_viewModelRenderer{};
     renderer::MeshBuffer                m_arenaMesh{};
+    renderer::MeshBuffer                m_weaponMesh{};
+    renderer::DirectionalLight          m_dirLight{
+        simulation::Vec3{0.45f, -0.65f, 0.75f}, // Vector pointing towards Sun (Z-Up world space)
+        1.5f,                                   // Sun radiance intensity
+        simulation::Vec3{1.0f, 0.98f, 0.92f},   // Warm sunlight RGB
+        0.30f                                   // Specular highlight strength
+    };
+    renderer::GpuProfiler               m_gpuProfiler{};
     simulation::CollisionWorld          m_collisionWorld{};
     NetworkClient                       m_networkClient{};
+
+    // RmlUi 2D HUD Subsystem
+    renderer::RmlUiSystemInterface      m_rmlSystemInterface{};
+    renderer::RmlUiRenderInterface      m_rmlRenderInterface{};
+    Rml::Context*                       m_rmlContext{nullptr};
+    ui::TelemetryHUD                    m_telemetryHUD{};
+    TelemetryCollector                  m_telemetryCollector{};
+    static constexpr float              HUD_UPDATE_INTERVAL{0.1f}; // 10 Hz (10 times a second)
+    float                               m_hudUpdateTimer{HUD_UPDATE_INTERVAL};
 
     // Vulkan Synchronization (Double-Buffering)
     VkCommandPool                       m_commandPool{VK_NULL_HANDLE};
@@ -82,6 +129,19 @@ private:
 
     // Dynamic Tactical Point Lights
     std::vector<renderer::PointLight>   m_sceneLights{};
+
+    // Low-Latency FPS Limiter (Zero VSync Latency)
+    int                                 m_fpsLimit{240};
+
+    // Freecam / Fly Mode
+    bool                                m_freeCamMode{false};
+    float                               m_freeCamSpeed{1500.0f}; // Default fly speed (units/sec)
+    simulation::Vec3                    m_mapCenter{0.0f, 0.0f, 100.0f};
+    bool                                m_hasMapCenter{false};
+    float                               m_mapHalfSpanY{600.0f};
+
+    // Smooth Stance Transition (0.0 = stand, 1.0 = crouch)
+    float                               m_duckAmount{0.0f};
 };
 
 } // namespace client

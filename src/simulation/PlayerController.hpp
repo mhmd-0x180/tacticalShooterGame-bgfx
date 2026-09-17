@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SimulationTypes.hpp"
+#include "CollisionWorld.hpp"
 
 namespace simulation {
 
@@ -26,6 +27,28 @@ namespace MovementConfig {
 }
 
 // -----------------------------------------------------------------------------
+// Kinematic Character Dimensions & Movement Tuning
+// -----------------------------------------------------------------------------
+namespace KinematicConfig {
+    inline constexpr float STAND_RADIUS    = MovementConfig::CAPSULE_RADIUS; // 16.0f units = 0.40m
+    inline constexpr float STAND_HEIGHT    = MovementConfig::STAND_HALF_H * 2.0f; // 72.0f units = 1.80m
+    inline constexpr float STAND_HALF_H    = MovementConfig::STAND_HALF_H;   // 36.0f units
+    inline constexpr float CROUCH_HALF_H   = MovementConfig::CROUCH_HALF_H;  // 27.0f units
+    inline constexpr float MAX_STEP_SIZE   = 18.0f;    // 0.45m max step-up height
+    inline constexpr float SKIN_OFFSET     = 0.03125f; // 1/32 unit (~0.78mm) precision floor to prevent penetration & jitter
+    inline constexpr float GROUND_NORMAL_Z = 0.7f;     // Slopes steeper than ~45 degrees are not walkable
+}
+
+// -----------------------------------------------------------------------------
+// Movement Resolution Result
+// -----------------------------------------------------------------------------
+struct MoveResult {
+    Vec3 position{0.0f, 0.0f, 0.0f};
+    Vec3 velocity{0.0f, 0.0f, 0.0f};
+    bool onGround{false};
+};
+
+// -----------------------------------------------------------------------------
 // Core Movement Math Primitives
 // -----------------------------------------------------------------------------
 
@@ -36,5 +59,54 @@ void Accelerate(Vec3& vel, const Vec3& wishDir, float wishSpeed, float accel, fl
 /// Source/Quake-style ground friction with crisp stopSpeed threshold:
 /// Drops speed proportionally to friction * control * dt.
 void ApplyFriction(Vec3& vel, float friction, float stopSpeed, float dt) noexcept;
+
+// -----------------------------------------------------------------------------
+// Quake/Source-Style Tactical Move-and-Slide & Step Resolution
+// -----------------------------------------------------------------------------
+
+/// Performs standard swept slide-move against world geometry (up to 4 collision planes).
+[[nodiscard]] MoveResult ResolveSlideMove(
+    Vec3 startPos,
+    Vec3 startVel,
+    float radius,
+    float halfHeight,
+    const CollisionWorld& world,
+    float dt
+) noexcept;
+
+/// Quake/Source-style step-up algorithm for traversing stairs and small ledges (up to 18.0f units).
+[[nodiscard]] MoveResult ResolveStepMove(
+    Vec3 startPos,
+    Vec3 startVel,
+    float radius,
+    float halfHeight,
+    const CollisionWorld& world,
+    float dt
+) noexcept;
+
+// -----------------------------------------------------------------------------
+// Pure Authoritative Simulation Function
+// -----------------------------------------------------------------------------
+
+/// Pure deterministic state transition bridging player input, tactical gunplay,
+/// and Jolt physical swept capsule collisions with zero dynamic heap allocations.
+/// This is the SINGLE PUBLIC ENTRY POINT for player physics simulation across
+/// client prediction and authoritative server ticks.
+[[nodiscard]] PlayerStateHot StepPlayer(
+    const PlayerStateHot& current,
+    const UserCommand& cmd,
+    const CollisionWorld& world,
+    float dt
+) noexcept;
+
+/// Backward-compatible alias for StepPlayer
+[[nodiscard]] inline PlayerStateHot StepPlayerPhysics(
+    const PlayerStateHot& current,
+    const UserCommand& cmd,
+    const CollisionWorld& world,
+    float dt
+) noexcept {
+    return StepPlayer(current, cmd, world, dt);
+}
 
 } // namespace simulation

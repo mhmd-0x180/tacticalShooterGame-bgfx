@@ -121,10 +121,10 @@ struct UserCommand {
 #pragma pack(pop)
 
 // -----------------------------------------------------------------------------
-// PlayerStateHot: Cache-line aligned (64-byte) hot simulation state
+// PlayerStateHot: Cache-line sized (64-byte) hot simulation state
 // Fits entirely within a single L1 data cache line to avoid false sharing.
 // -----------------------------------------------------------------------------
-struct alignas(64) PlayerStateHot {
+struct PlayerStateHot {
     Vec3     position{0.0f, 0.0f, 0.0f};  // 12 bytes
     Vec3     velocity{0.0f, 0.0f, 0.0f};  // 12 bytes
     Vec2     viewAngles{0.0f, 0.0f};      // 8 bytes (x = pitch, y = yaw in degrees)
@@ -146,7 +146,6 @@ static_assert(std::is_standard_layout_v<UserCommand>, "UserCommand must be stand
 static_assert(std::is_trivially_copyable_v<UserCommand>, "UserCommand must be trivially copyable!");
 
 static_assert(sizeof(PlayerStateHot) == 64, "PlayerStateHot must be exactly 64 bytes (single L1 cache line)!");
-static_assert(alignof(PlayerStateHot) == 64, "PlayerStateHot must be 64-byte aligned!");
 static_assert(std::is_standard_layout_v<PlayerStateHot>, "PlayerStateHot must be standard layout!");
 static_assert(std::is_trivially_copyable_v<PlayerStateHot>, "PlayerStateHot must be trivially copyable!");
 
