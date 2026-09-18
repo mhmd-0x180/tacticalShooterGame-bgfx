@@ -238,6 +238,31 @@ void NetworkClient::HandleSnapshotPacket(const uint8_t* data, size_t sizeBytes) 
     // Reconcile and trigger rollback / verification
     m_predictionEngine.OnServerSnapshotReceived(authState, lastAckSeq, serverStateHash);
 
+    // Parse remote entities appended after state hash
+    if (reader.GetRemainingBits() >= 8) {
+        const uint8_t remoteCount = static_cast<uint8_t>(reader.ReadBits(8));
+
+        for (uint8_t r = 0; r < remoteCount && !reader.HasOverflowed(); ++r) {
+            const uint32_t entityId = reader.ReadBits(8);
+
+            simulation::PlayerStateHot remoteState{};
+            remoteState.position.x = std::bit_cast<float>(reader.ReadBits(32));
+            remoteState.position.y = std::bit_cast<float>(reader.ReadBits(32));
+            remoteState.position.z = std::bit_cast<float>(reader.ReadBits(32));
+            remoteState.velocity.x = std::bit_cast<float>(reader.ReadBits(32));
+            remoteState.velocity.y = std::bit_cast<float>(reader.ReadBits(32));
+            remoteState.velocity.z = std::bit_cast<float>(reader.ReadBits(32));
+            remoteState.viewAngles.x = std::bit_cast<float>(reader.ReadBits(32));
+            remoteState.viewAngles.y = std::bit_cast<float>(reader.ReadBits(32));
+            remoteState.flags    = reader.ReadBits(32);
+            remoteState.health   = static_cast<int16_t>(reader.ReadBits(16));
+            remoteState.armor    = static_cast<int16_t>(reader.ReadBits(16));
+            remoteState.onGround = reader.ReadFlag();
+
+            m_remoteEntityManager.IngestSnapshot(entityId, serverTick, remoteState);
+        }
+    }
+
     // Update server time baseline for remote entity interpolation (T_render = T_server - 2 * TICK_DELTA)
     m_remoteEntityManager.SetServerTime(static_cast<float>(serverTick) * simulation::TICK_DELTA);
 }

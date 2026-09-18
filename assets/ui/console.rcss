@@ -1,0 +1,145 @@
+/*
+ * console.rcss
+ * Styling for the in-game developer console overlay.
+ * Uses flexbox column layout to guarantee consistent height allocation.
+ * Pure dark/black tactical theme with neutral high-contrast accents.
+ */
+
+body {
+    font-family: "Roboto Mono";
+    font-size: 13px;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+}
+
+div {
+    display: block;
+}
+
+/* ── Outer panel (Flex container: top 40% of screen) ────────── */
+#console-panel {
+    display: flex;
+    flex-direction: column;
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 40%;
+    background-color: #000000f6;
+    border-bottom-width: 2px;
+    border-bottom-color: #262626;
+    box-sizing: border-box;
+}
+
+/* ── Thin title bar (Fixed 22px) ─────────────────────────────── */
+#console-titlebar {
+    display: block;
+    height: 22px;
+    flex-shrink: 0;
+    background-color: #0d0d0d;
+    border-bottom-width: 1px;
+    border-bottom-color: #1f1f1f;
+    padding-left: 10px;
+    padding-top: 4px;
+    font-size: 10px;
+    font-weight: bold;
+    color: #888888;
+    letter-spacing: 2px;
+    box-sizing: border-box;
+}
+
+/* ── Scrollable log output area (Fills remaining height) ─────── */
+#console-output {
+    display: block;
+    flex-grow: 1;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 6px 12px;
+    color: #d8d8d8;
+    line-height: 17px;
+    font-size: 12px;
+    white-space: pre-wrap;
+    word-break: normal;
+    box-sizing: border-box;
+}
+
+#console-output div {
+    display: block;
+    width: 100%;
+    white-space: pre-wrap;
+    word-break: normal;
+}
+
+/* ── Vertical Scrollbar (Explicit width prevents 0-width content bug) ── */
+scrollbarvertical {
+    width: 10px;
+}
+
+scrollbarvertical slidertrack {
+    background-color: #0d0d0d;
+}
+
+scrollbarvertical sliderbar {
+    background-color: #2b2b2b;
+    border-radius: 2px;
+    width: 10px;
+}
+
+scrollbarvertical sliderbar:hover {
+    background-color: #444444;
+}
+
+scrollbarvertical sliderbar:active {
+    background-color: #666666;
+}
+
+scrollbarvertical sliderarrowdec,
+scrollbarvertical sliderarrowinc {
+    width: 0px;
+    height: 0px;
+}
+
+/* ── Per-line color coding ───────────────────────────────────── */
+.log-info  { color: #d4d4d4; }
+.log-warn  { color: #facc15; }
+.log-error { color: #f87171; }
+.log-fatal { color: #ef4444; font-weight: bold; }
+.log-debug { color: #666666; }
+.log-echo  { color: #22c55e; font-weight: bold; }
+
+/* ── Input row (Fixed 26px at bottom) ────────────────────────── */
+#console-input-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    height: 26px;
+    flex-shrink: 0;
+    background-color: #080808;
+    border-top-width: 1px;
+    border-top-color: #1f1f1f;
+    box-sizing: border-box;
+}
+
+#console-prompt {
+    display: inline-block;
+    width: 20px;
+    color: #888888;
+    font-weight: bold;
+    padding-left: 8px;
+    vertical-align: middle;
+}
+
+#console-input {
+    display: inline-block;
+    flex-grow: 1;
+    height: 22px;
+    background-color: transparent;
+    color: #ffffff;
+    border-width: 0;
+    padding-left: 2px;
+    font-family: "Roboto Mono";
+    font-size: 13px;
+}

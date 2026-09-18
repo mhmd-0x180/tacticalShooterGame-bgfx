@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include <unordered_map>
 #include <cstring>
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -21,6 +22,9 @@
 #define CGLTF_IMPLEMENTATION
 #include "cgltf.h"
 
+#include <SDL3/SDL_surface.h>
+#include <SDL3/SDL_iostream.h>
+
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
@@ -28,6 +32,76 @@
 namespace core {
 
 namespace {
+
+bool DecodeImageFromMemory(
+    const void* data,
+    size_t size,
+    uint32_t& outWidth,
+    uint32_t& outHeight,
+    std::vector<uint8_t>& outPixels
+) {
+    if (!data || size == 0) return false;
+
+    SDL_IOStream* io = SDL_IOFromConstMem(data, size);
+    if (!io) return false;
+
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    SDL_Surface* surface = nullptr;
+    if (size >= 4 && bytes[0] == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') {
+        surface = SDL_LoadPNG_IO(io, true);
+    } else {
+        surface = SDL_LoadJPG_IO(io, true);
+        if (!surface) {
+            SDL_IOStream* retry = SDL_IOFromConstMem(data, size);
+            if (retry) {
+                surface = SDL_LoadPNG_IO(retry, true);
+            }
+        }
+    }
+
+    if (!surface) return false;
+
+    SDL_Surface* converted = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(surface);
+    if (!converted) return false;
+
+    outWidth = static_cast<uint32_t>(converted->w);
+    outHeight = static_cast<uint32_t>(converted->h);
+    const size_t byteSize = static_cast<size_t>(outWidth) * static_cast<size_t>(outHeight) * 4;
+    outPixels.resize(byteSize);
+    std::memcpy(outPixels.data(), converted->pixels, byteSize);
+
+    SDL_DestroySurface(converted);
+    return true;
+}
+
+bool DecodeImageFromFile(
+    const char* filePath,
+    uint32_t& outWidth,
+    uint32_t& outHeight,
+    std::vector<uint8_t>& outPixels
+) {
+    if (!filePath) return false;
+
+    SDL_Surface* surface = SDL_LoadPNG(filePath);
+    if (!surface) {
+        surface = SDL_LoadJPG(filePath);
+    }
+    if (!surface) return false;
+
+    SDL_Surface* converted = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(surface);
+    if (!converted) return false;
+
+    outWidth = static_cast<uint32_t>(converted->w);
+    outHeight = static_cast<uint32_t>(converted->h);
+    const size_t byteSize = static_cast<size_t>(outWidth) * static_cast<size_t>(outHeight) * 4;
+    outPixels.resize(byteSize);
+    std::memcpy(outPixels.data(), converted->pixels, byteSize);
+
+    SDL_DestroySurface(converted);
+    return true;
+}
 
 /// Helper to find a specific vertex attribute accessor in a primitive
 [[nodiscard]] const cgltf_accessor* FindAttributeAccessor(
@@ -43,6 +117,12 @@ namespace {
     return nullptr;
 }
 
+struct DecodedImage {
+    uint32_t width{0};
+    uint32_t height{0};
+    std::vector<uint8_t> pixels{};
+};
+
 /// Internal helper: extracts a single cgltf_primitive transformed by a 4x4 matrix and converts
 /// glTF Y-Up right-handed coordinates into TacticalShooterGame Z-Up right-handed coordinates.
 bool ExtractPrimitiveTransformed(
@@ -52,8 +132,13 @@ bool ExtractPrimitiveTransformed(
     std::vector<Vertex>& outVertices,
     std::vector<uint32_t>& outIndices,
     std::string& outDiffuseTexturePath,
+    uint32_t& outTextureWidth,
+    uint32_t& outTextureHeight,
+    std::vector<uint8_t>& outTexturePixels,
     std::string& outErrorMessage,
-    bool verboseWarnings = false
+    bool verboseWarnings = false,
+    std::unordered_map<const cgltf_image*, DecodedImage>* imageCache = nullptr,
+    float scale = 1.0f
 ) {
     namespace fs = std::filesystem;
 
@@ -87,7 +172,70 @@ bool ExtractPrimitiveTransformed(
                               (static_cast<uint32_t>(baseB) << 16) |
                               (static_cast<uint32_t>(baseA) << 24);
 
-    // 3. Precalculate 3x3 normal transformation matrix (cofactor of upper-left 3x3 of worldMatrix)
+    // 3. Pre-decode and resolve base color texture if present on this primitive
+    const uint8_t* texPixels = nullptr;
+    uint32_t texW = 0, texH = 0;
+
+    if (prim.material && prim.material->has_pbr_metallic_roughness) {
+        const cgltf_texture* baseTex = prim.material->pbr_metallic_roughness.base_color_texture.texture;
+        if (baseTex && baseTex->image) {
+            const cgltf_image* img = baseTex->image;
+
+            DecodedImage* decPtr = nullptr;
+            if (imageCache) {
+                auto it = imageCache->find(img);
+                if (it != imageCache->end()) {
+                    decPtr = &it->second;
+                }
+            }
+
+            if (!decPtr) {
+                DecodedImage dec{};
+                if (img->buffer_view) {
+                    const uint8_t* rawBuffer = nullptr;
+                    if (img->buffer_view->data) {
+                        rawBuffer = static_cast<const uint8_t*>(img->buffer_view->data);
+                    } else if (img->buffer_view->buffer && img->buffer_view->buffer->data) {
+                        rawBuffer = static_cast<const uint8_t*>(img->buffer_view->buffer->data) + img->buffer_view->offset;
+                    }
+                    if (rawBuffer && img->buffer_view->size > 0) {
+                        DecodeImageFromMemory(rawBuffer, img->buffer_view->size, dec.width, dec.height, dec.pixels);
+                    }
+                } else if (img->uri) {
+                    const fs::path glbFilePath(glbPath);
+                    const fs::path glbDir = glbFilePath.parent_path();
+                    const fs::path texRel = glbDir.empty() ? fs::path(img->uri) : (glbDir / img->uri);
+                    DecodeImageFromFile(texRel.string().c_str(), dec.width, dec.height, dec.pixels);
+                    if (outDiffuseTexturePath.empty()) {
+                        outDiffuseTexturePath = texRel.lexically_normal().generic_string();
+                    }
+                }
+
+                if (imageCache) {
+                    auto inserted = imageCache->emplace(img, std::move(dec));
+                    decPtr = &inserted.first->second;
+                } else if (!dec.pixels.empty()) {
+                    static DecodedImage s_temp;
+                    s_temp = std::move(dec);
+                    decPtr = &s_temp;
+                }
+            }
+
+            if (decPtr && !decPtr->pixels.empty()) {
+                texPixels = decPtr->pixels.data();
+                texW = decPtr->width;
+                texH = decPtr->height;
+
+                if (outTexturePixels.empty()) {
+                    outTextureWidth  = texW;
+                    outTextureHeight = texH;
+                    outTexturePixels = decPtr->pixels;
+                }
+            }
+        }
+    }
+
+    // 4. Precalculate 3x3 normal transformation matrix (cofactor of upper-left 3x3 of worldMatrix)
     // to handle non-uniform scale and rotation accurately:
     const float C00 = worldMatrix[5] * worldMatrix[10] - worldMatrix[9] * worldMatrix[6];
     const float C01 = worldMatrix[9] * worldMatrix[2]  - worldMatrix[1] * worldMatrix[10];
@@ -130,9 +278,9 @@ bool ExtractPrimitiveTransformed(
         // X_engine = X_gltf
         // Y_engine = -Z_gltf
         // Z_engine = Y_gltf
-        vert.pos[0] = gx;
-        vert.pos[1] = -gz;
-        vert.pos[2] = gy;
+        vert.pos[0] = gx * scale;
+        vert.pos[1] = -gz * scale;
+        vert.pos[2] = gy * scale;
 
         // Normal transformation
         float localNorm[3] = {0.0f, 1.0f, 0.0f};
@@ -169,22 +317,46 @@ bool ExtractPrimitiveTransformed(
             vert.uv[1] = 0.0f;
         }
 
-        // Base Color from material
-        vert.color = baseColor;
+        // Texture color sampling directly onto vertex
+        if (texPixels && texW > 0 && texH > 0 && uvAccessor) {
+            float u = vert.uv[0];
+            float v = vert.uv[1];
+            u = u - std::floor(u);
+            v = v - std::floor(v);
+            if (u < 0.0f) u += 1.0f;
+            if (v < 0.0f) v += 1.0f;
 
-        // Modulate with optional COLOR_0 vertex color attribute
-        if (colAccessor && colAccessor->count == vertexCount) {
+            const uint32_t px = std::clamp(static_cast<uint32_t>(u * static_cast<float>(texW - 1) + 0.5f), 0u, texW - 1);
+            const uint32_t py = std::clamp(static_cast<uint32_t>(v * static_cast<float>(texH - 1) + 0.5f), 0u, texH - 1);
+            const size_t pIdx = (static_cast<size_t>(py) * texW + px) * 4;
+
+            const uint8_t tr = static_cast<uint8_t>(std::clamp(static_cast<float>(texPixels[pIdx + 0]) * factorR, 0.0f, 255.0f));
+            const uint8_t tg = static_cast<uint8_t>(std::clamp(static_cast<float>(texPixels[pIdx + 1]) * factorG, 0.0f, 255.0f));
+            const uint8_t tb = static_cast<uint8_t>(std::clamp(static_cast<float>(texPixels[pIdx + 2]) * factorB, 0.0f, 255.0f));
+            const uint8_t ta = static_cast<uint8_t>(std::clamp(static_cast<float>(texPixels[pIdx + 3]) * factorA, 0.0f, 255.0f));
+
+            vert.color = static_cast<uint32_t>(tr) |
+                        (static_cast<uint32_t>(tg) << 8) |
+                        (static_cast<uint32_t>(tb) << 16) |
+                        (static_cast<uint32_t>(ta) << 24);
+        } else if (colAccessor && colAccessor->count == vertexCount) {
+            // Modulate with optional COLOR_0 vertex color attribute if present
             float vc[4] = {1.0f, 1.0f, 1.0f, 1.0f};
             cgltf_accessor_read_float(colAccessor, i, vc, 4);
-            const uint8_t cr = static_cast<uint8_t>(std::clamp(static_cast<float>(vert.color & 0xFF) * vc[0], 0.0f, 255.0f));
-            const uint8_t cg = static_cast<uint8_t>(std::clamp(static_cast<float>((vert.color >> 8) & 0xFF) * vc[1], 0.0f, 255.0f));
-            const uint8_t cb = static_cast<uint8_t>(std::clamp(static_cast<float>((vert.color >> 16) & 0xFF) * vc[2], 0.0f, 255.0f));
-            const uint8_t ca = static_cast<uint8_t>(std::clamp(static_cast<float>((vert.color >> 24) & 0xFF) * vc[3], 0.0f, 255.0f));
+            const uint8_t cr = static_cast<uint8_t>(std::clamp(vc[0] * 255.0f, 0.0f, 255.0f));
+            const uint8_t cg = static_cast<uint8_t>(std::clamp(vc[1] * 255.0f, 0.0f, 255.0f));
+            const uint8_t cb = static_cast<uint8_t>(std::clamp(vc[2] * 255.0f, 0.0f, 255.0f));
+            const uint8_t ca = static_cast<uint8_t>(std::clamp(vc[3] * 255.0f, 0.0f, 255.0f));
             vert.color = static_cast<uint32_t>(cr) | (static_cast<uint32_t>(cg) << 8) | (static_cast<uint32_t>(cb) << 16) | (static_cast<uint32_t>(ca) << 24);
+        } else if (factorR < 0.999f || factorG < 0.999f || factorB < 0.999f) {
+            // Apply base color factor if non-white
+            vert.color = baseColor;
+        } else {
+            vert.color = 0xFFFFFFFFu;
         }
     }
 
-    // 4. Extract or generate index buffer (offset by baseVertex)
+    // 5. Extract or generate index buffer (offset by baseVertex)
     if (prim.indices) {
         const size_t indexCount = prim.indices->count;
         const size_t oldIndexSize = outIndices.size();
@@ -201,23 +373,12 @@ bool ExtractPrimitiveTransformed(
         }
     }
 
-    // 5. Resolve referenced base color diffuse texture path if present and not yet assigned
-    if (outDiffuseTexturePath.empty() && prim.material && prim.material->has_pbr_metallic_roughness) {
-        const cgltf_texture* baseTex = prim.material->pbr_metallic_roughness.base_color_texture.texture;
-        if (baseTex && baseTex->image && baseTex->image->uri) {
-            const fs::path glbFilePath(glbPath);
-            const fs::path glbDir = glbFilePath.parent_path();
-            const fs::path texRel = glbDir.empty() ? fs::path(baseTex->image->uri) : (glbDir / baseTex->image->uri);
-            outDiffuseTexturePath = texRel.lexically_normal().generic_string();
-        }
-    }
-
     return true;
 }
 
 } // anonymous namespace
 
-ImportedMesh ImportGltfMesh(const std::string& glbPath) {
+ImportedMesh ImportGltfMesh(const std::string& glbPath, float scale) {
     ImportedMesh result{};
     result.success = false;
 
@@ -261,6 +422,7 @@ ImportedMesh ImportGltfMesh(const std::string& glbPath) {
         return result;
     }
 
+    // 5. Extract primitive with identity transform
     constexpr float identityMatrix[16] = {
         1.0f, 0.0f, 0.0f, 0.0f,
         0.0f, 1.0f, 0.0f, 0.0f,
@@ -276,11 +438,21 @@ ImportedMesh ImportGltfMesh(const std::string& glbPath) {
             result.vertices,
             result.indices,
             result.diffuseTexturePath,
+            result.textureWidth,
+            result.textureHeight,
+            result.texturePixels,
             result.errorMessage,
-            /*verboseWarnings=*/true)) {
+            /*verboseWarnings=*/true,
+            nullptr,
+            scale)) {
         LOG_ERROR(::core::LogCategory::Resource, "GltfImporter: {}", result.errorMessage);
         cgltf_free(data);
         return result;
+    }
+
+    // Decode external texture file if referenced and not yet decoded
+    if (result.texturePixels.empty() && !result.diffuseTexturePath.empty() && fs::exists(result.diffuseTexturePath)) {
+        DecodeImageFromFile(result.diffuseTexturePath.c_str(), result.textureWidth, result.textureHeight, result.texturePixels);
     }
 
     cgltf_free(data);
@@ -298,7 +470,7 @@ ImportedMesh ImportGltfMesh(const std::string& glbPath) {
     return result;
 }
 
-ImportedMesh ImportGltfMeshAll(const std::string& glbPath) {
+ImportedMesh ImportGltfMeshAll(const std::string& glbPath, float scale) {
     ImportedMesh result{};
     result.success = false;
 
@@ -364,6 +536,7 @@ ImportedMesh ImportGltfMeshAll(const std::string& glbPath) {
 
     size_t combinedNodes = 0;
     size_t combinedPrimitives = 0;
+    std::unordered_map<const cgltf_image*, DecodedImage> imageCache;
 
     // 5. Traverse nodes, calculate world transforms, and extract mesh instances
     for (const cgltf_node* node : sceneNodes) {
@@ -449,7 +622,13 @@ ImportedMesh ImportGltfMeshAll(const std::string& glbPath) {
                             result.vertices,
                             result.indices,
                             result.diffuseTexturePath,
-                            result.errorMessage)) {
+                            result.textureWidth,
+                            result.textureHeight,
+                            result.texturePixels,
+                            result.errorMessage,
+                            /*verboseWarnings=*/false,
+                            &imageCache,
+                            scale)) {
                         LOG_ERROR(::core::LogCategory::Resource, "GltfImporter: Failed to extract instanced primitive: {}", result.errorMessage);
                         cgltf_free(data);
                         return result;
@@ -467,7 +646,13 @@ ImportedMesh ImportGltfMeshAll(const std::string& glbPath) {
                         result.vertices,
                         result.indices,
                         result.diffuseTexturePath,
-                        result.errorMessage)) {
+                        result.textureWidth,
+                        result.textureHeight,
+                        result.texturePixels,
+                        result.errorMessage,
+                        /*verboseWarnings=*/false,
+                        &imageCache,
+                        scale)) {
                     LOG_ERROR(::core::LogCategory::Resource, "GltfImporter: Failed to extract node primitive: {}", result.errorMessage);
                     cgltf_free(data);
                     return result;
@@ -496,7 +681,13 @@ ImportedMesh ImportGltfMeshAll(const std::string& glbPath) {
                         result.vertices,
                         result.indices,
                         result.diffuseTexturePath,
-                        result.errorMessage)) {
+                        result.textureWidth,
+                        result.textureHeight,
+                        result.texturePixels,
+                        result.errorMessage,
+                        /*verboseWarnings=*/false,
+                        &imageCache,
+                        scale)) {
                     LOG_ERROR(::core::LogCategory::Resource, "GltfImporter: Failed fallback mesh primitive extraction: {}", result.errorMessage);
                     cgltf_free(data);
                     return result;
@@ -504,6 +695,13 @@ ImportedMesh ImportGltfMeshAll(const std::string& glbPath) {
                 ++combinedPrimitives;
             }
             ++combinedNodes;
+        }
+    }
+
+    // 7. External texture fallback if not embedded in buffer views
+    if (result.texturePixels.empty() && !result.diffuseTexturePath.empty() && fs::exists(result.diffuseTexturePath)) {
+        if (DecodeImageFromFile(result.diffuseTexturePath.c_str(), result.textureWidth, result.textureHeight, result.texturePixels)) {
+            LOG_INFO(::core::LogCategory::Resource, "GltfImporter: Decoded external texture '{}' ({}x{} RGBA)", result.diffuseTexturePath, result.textureWidth, result.textureHeight);
         }
     }
 

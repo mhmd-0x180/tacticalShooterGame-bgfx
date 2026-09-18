@@ -34,17 +34,19 @@ namespace core {
 // 2. Resource Wrappers
 // -----------------------------------------------------------------------------
 struct Texture {
-    VkImage       image{VK_NULL_HANDLE};
-    VkImageView   imageView{VK_NULL_HANDLE};
-    VmaAllocation allocation{VK_NULL_HANDLE};
-    uint32_t      width{0};
-    uint32_t      height{0};
-    VkFormat      format{VK_FORMAT_R8G8B8A8_UNORM};
+    VkImage         image{VK_NULL_HANDLE};
+    VkImageView     imageView{VK_NULL_HANDLE};
+    VmaAllocation   allocation{VK_NULL_HANDLE};
+    VkDescriptorSet descriptorSet{VK_NULL_HANDLE};
+    uint32_t        width{0};
+    uint32_t        height{0};
+    VkFormat        format{VK_FORMAT_R8G8B8A8_UNORM};
 };
 
 struct Mesh {
     client::renderer::MeshBuffer buffer{};
     ResourceHandle               diffuseTexture{}; // Associated diffuse texture (if any)
+    VkDescriptorSet              descriptorSet{VK_NULL_HANDLE}; // Set 2 Material Descriptor Set
 };
 
 enum class ResourceType : uint8_t {
@@ -80,7 +82,11 @@ public:
         VmaAllocator allocator,
         VkQueue transferQueue,
         VkCommandPool pool,
-        const std::string& assetsRootPath
+        const std::string& assetsRootPath,
+        VkDescriptorPool descriptorPool = VK_NULL_HANDLE,
+        VkDescriptorSetLayout materialSetLayout = VK_NULL_HANDLE,
+        VkSampler materialSampler = VK_NULL_HANDLE,
+        VkDescriptorSet defaultWhiteSet = VK_NULL_HANDLE
     ) noexcept;
 
     /// Waits for active async loading threads to finish and releases all resources.
@@ -103,6 +109,9 @@ public:
 
     /// Retrieves the diffuse texture handle associated with a loaded mesh (if any).
     [[nodiscard]] ResourceHandle GetMeshDiffuseTexture(ResourceHandle meshHandle) const noexcept;
+
+    /// Retrieves the Set 2 material descriptor set associated with a loaded mesh.
+    [[nodiscard]] VkDescriptorSet GetMeshMaterialDescriptorSet(ResourceHandle meshHandle) const noexcept;
 
     /// Decrements reference count and defers destruction when count hits zero.
     void Release(ResourceHandle handle) noexcept;
@@ -142,6 +151,9 @@ private:
         ResourceHandle                        handle{};
         std::string                           path{};
         std::string                           diffuseTexturePath{};
+        uint32_t                              textureWidth{0};
+        uint32_t                              textureHeight{0};
+        std::vector<uint8_t>                  texturePixels{};
         std::vector<client::renderer::Vertex> vertices{};
         std::vector<uint32_t>                 indices{};
         bool                                  success{false};
@@ -177,6 +189,10 @@ private:
     VkQueue                               m_transferQueue{VK_NULL_HANDLE};
     VkCommandPool                         m_commandPool{VK_NULL_HANDLE};
     std::string                           m_assetsRootPath{};
+    VkDescriptorPool                      m_descriptorPool{VK_NULL_HANDLE};
+    VkDescriptorSetLayout                 m_materialSetLayout{VK_NULL_HANDLE};
+    VkSampler                             m_materialSampler{VK_NULL_HANDLE};
+    VkDescriptorSet                       m_defaultWhiteSet{VK_NULL_HANDLE};
 
     // Slot table & Path deduplication (Main Thread)
     mutable std::mutex                    m_resourceMutex{};

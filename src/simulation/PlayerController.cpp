@@ -129,7 +129,7 @@ MoveResult ResolveStepMove(
         return slideResult;
     }
 
-    // 2. Step-Up Logic (Stairs & Small Ledges up to 18.0f units)
+    // 2. Step-Up Logic (Stairs & Small Ledges up to 0.35m)
     // Step 2a: Trace capsule straight UP by max step height
     const Vec3 stepUpDelta{0.0f, 0.0f, KinematicConfig::MAX_STEP_SIZE};
     const SweepHit upHit = world.SweepCapsule(startPos, stepUpDelta, radius, halfHeight);
@@ -139,7 +139,7 @@ MoveResult ResolveStepMove(
     const MoveResult forwardResult = ResolveSlideMove(steppedUpPos, startVel, radius, halfHeight, world, dt);
 
     // Step 2c: Trace straight DOWN to find step landing surface
-    const Vec3 stepDownDelta{0.0f, 0.0f, -(KinematicConfig::MAX_STEP_SIZE + 2.0f)};
+    const Vec3 stepDownDelta{0.0f, 0.0f, -(KinematicConfig::MAX_STEP_SIZE + 0.05f)};
     const SweepHit downHit = world.SweepCapsule(forwardResult.position, stepDownDelta, radius, halfHeight);
 
     if (downHit.hasHit && downHit.hitNormal.z > KinematicConfig::GROUND_NORMAL_Z) {
@@ -279,10 +279,10 @@ PlayerStateHot StepPlayer(
     next.velocity = moveRes.velocity;
     next.onGround = moveRes.onGround;
 
-    // 6. Downward Ground Probe (2.0 units) to confirm ground adhesion
+    // 6. Downward Ground Probe (0.05m / 5cm) to confirm ground adhesion
     // probeHit.hitPoint is the swept capsule center at impact; lift by SKIN_OFFSET to prevent ground penetration
     if (next.velocity.z <= 0.0f) {
-        const Vec3 probeDelta{0.0f, 0.0f, -2.0f};
+        const Vec3 probeDelta{0.0f, 0.0f, -0.05f};
         const SweepHit probeHit = world.SweepCapsule(next.position, probeDelta, KinematicConfig::STAND_RADIUS, halfHeight);
 
         if (probeHit.hasHit && probeHit.hitNormal.z > KinematicConfig::GROUND_NORMAL_Z) {

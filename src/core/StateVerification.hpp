@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <bit>
 #include <array>
+#include <chrono>
 #include <iostream>
 #include <iomanip>
 
@@ -29,11 +30,14 @@ inline constexpr uint64_t FNV1A_64_OFFSET_BASIS = 0xcbf29ce484222325ULL;
 inline constexpr uint64_t FNV1A_64_PRIME        = 0x100000001b3ULL;
 
 [[nodiscard]] inline constexpr uint32_t NormalizeFloatBits(float f) noexcept {
-    // Standardize negative zero (-0.0f) to positive zero (+0.0f) for deterministic hashing
+    // Standardize negative zero (-0.0f) to positive zero (+0.0f)
     if (f == 0.0f) {
-        f = 0.0f;
+        return 0u;
     }
-    return std::bit_cast<uint32_t>(f);
+    // Fixed sub-millimeter quantization (0.1mm / 10000.0f) to eliminate 1-ULP IEEE-754 floating-point drift
+    constexpr float SCALE = 10000.0f;
+    const int32_t quantized = static_cast<int32_t>(std::round(f * SCALE));
+    return static_cast<uint32_t>(quantized);
 }
 
 [[nodiscard]] inline uint64_t HashPlayerState(const simulation::PlayerStateHot& state) noexcept {
@@ -72,9 +76,13 @@ inline constexpr uint64_t FNV1A_64_PRIME        = 0x100000001b3ULL;
     appendU32(NormalizeFloatBits(state.velocity.y));
     appendU32(NormalizeFloatBits(state.velocity.z));
 
-    // 3. View angles (pitch, yaw)
-    appendU32(NormalizeFloatBits(state.viewAngles.x));
-    appendU32(NormalizeFloatBits(state.viewAngles.y));
+    // 3. View angles (pitch, yaw) - quantized to 16-bit precision to match network transport
+    constexpr float DEG2INT16 = 32767.0f / 180.0f;
+    constexpr float INT162DEG = 180.0f / 32767.0f;
+    const float quantPitch = static_cast<float>(static_cast<int16_t>(std::round(state.viewAngles.x * DEG2INT16))) * INT162DEG;
+    const float quantYaw   = static_cast<float>(static_cast<int16_t>(std::round(state.viewAngles.y * DEG2INT16))) * INT162DEG;
+    appendU32(NormalizeFloatBits(quantPitch));
+    appendU32(NormalizeFloatBits(quantYaw));
 
     // 4. Inaccuracy, Recoil Pitch, Recoil Yaw
     appendU32(NormalizeFloatBits(state.inaccuracy));
@@ -290,7 +298,6 @@ inline void DumpStateMismatch(
     detail::PrintBoolRow("onGround", predicted.onGround, authoritative.onGround);
 
     std::printf("\033[1;31m==================================================================================================================================================\033[0m\n\n");
-    std::fflush(stdout);
 }
 
 // -----------------------------------------------------------------------------
@@ -304,7 +311,12 @@ inline bool VerifyState(
 ) noexcept {
     const uint64_t predictedHash = HashPlayerState(predicted);
     if (predictedHash != serverHash) {
-        DumpStateMismatch(tick, predictedHash, serverHash, predicted, authoritative);
+        static auto s_lastDumpTime = std::chrono::steady_clock::time_point{};
+        const auto now = std::chrono::steady_clock::now();
+        if (now - s_lastDumpTime >= std::chrono::seconds(5)) {
+            s_lastDumpTime = now;
+            DumpStateMismatch(tick, predictedHash, serverHash, predicted, authoritative);
+        }
         return false;
     }
     return true;

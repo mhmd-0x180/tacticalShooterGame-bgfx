@@ -9,18 +9,18 @@ namespace simulation {
 // Movement Configuration Constants
 // -----------------------------------------------------------------------------
 namespace MovementConfig {
-    inline constexpr float STOP_SPEED       = 100.0f;  // Units/sec threshold for aggressive counter-strafe friction
+    inline constexpr float STOP_SPEED       = 2.50f;   // m/s threshold for aggressive counter-strafe friction
     inline constexpr float FRICTION         = 5.2f;    // Ground friction coefficient
     inline constexpr float GROUND_ACCEL     = 5.5f;    // Ground acceleration multiplier
     inline constexpr float AIR_ACCEL_CLAMP  = 1.5f;    // Air acceleration strictly clamped to prevent uncontrolled air-strafing
-    inline constexpr float MAX_RUN_SPEED    = 250.0f;  // Maximum uncrouched run speed (units/s)
-    inline constexpr float MAX_WALK_SPEED   = 130.0f;  // Walk speed (units/s)
-    inline constexpr float MAX_CROUCH_SPEED = 85.0f;   // Crouch speed (units/s)
-    inline constexpr float JUMP_IMPULSE     = 300.0f;  // Instantaneous vertical jump velocity
-    inline constexpr float GRAVITY          = 800.0f;  // Standard downward gravitational acceleration (units/s^2)
-    inline constexpr float CAPSULE_RADIUS   = 16.0f;   // Player capsule radius (0.40m)
-    inline constexpr float STAND_HALF_H     = 36.0f;   // Standing capsule half-height (72 total, 1.80m)
-    inline constexpr float CROUCH_HALF_H    = 27.0f;   // Crouching capsule half-height (54 total, 1.35m)
+    inline constexpr float MAX_RUN_SPEED    = 6.50f;   // Maximum uncrouched run speed (m/s, ~23.4 km/h)
+    inline constexpr float MAX_WALK_SPEED   = 3.50f;   // Walk speed (m/s, ~12.6 km/h)
+    inline constexpr float MAX_CROUCH_SPEED = 2.10f;   // Crouch speed (m/s, ~7.6 km/h)
+    inline constexpr float JUMP_IMPULSE     = 4.80f;   // Instantaneous vertical jump velocity (~1.15m jump apex)
+    inline constexpr float GRAVITY          = 12.0f;   // Downward gravitational acceleration (m/s^2, snappy FPS curve)
+    inline constexpr float CAPSULE_RADIUS   = 0.35f;   // Player capsule radius (0.35m, 0.70m shoulder span)
+    inline constexpr float STAND_HALF_H     = 0.90f;   // Standing capsule half-height (1.80m total height)
+    inline constexpr float CROUCH_HALF_H    = 0.675f;  // Crouching capsule half-height (1.35m total height)
     inline constexpr float DEADZONE_RATIO   = 0.33f;   // Inaccuracy snaps to zero below 33% max speed
     inline constexpr float BASE_INACCURACY  = 0.001f;  // Pinpoint static spread
     inline constexpr float RECOIL_DECAY     = 10.0f;   // Recoil recovery rate per second
@@ -30,12 +30,12 @@ namespace MovementConfig {
 // Kinematic Character Dimensions & Movement Tuning
 // -----------------------------------------------------------------------------
 namespace KinematicConfig {
-    inline constexpr float STAND_RADIUS    = MovementConfig::CAPSULE_RADIUS; // 16.0f units = 0.40m
-    inline constexpr float STAND_HEIGHT    = MovementConfig::STAND_HALF_H * 2.0f; // 72.0f units = 1.80m
-    inline constexpr float STAND_HALF_H    = MovementConfig::STAND_HALF_H;   // 36.0f units
-    inline constexpr float CROUCH_HALF_H   = MovementConfig::CROUCH_HALF_H;  // 27.0f units
-    inline constexpr float MAX_STEP_SIZE   = 18.0f;    // 0.45m max step-up height
-    inline constexpr float SKIN_OFFSET     = 0.03125f; // 1/32 unit (~0.78mm) precision floor to prevent penetration & jitter
+    inline constexpr float STAND_RADIUS    = MovementConfig::CAPSULE_RADIUS; // 0.35m
+    inline constexpr float STAND_HEIGHT    = MovementConfig::STAND_HALF_H * 2.0f; // 1.80m
+    inline constexpr float STAND_HALF_H    = MovementConfig::STAND_HALF_H;   // 0.90m
+    inline constexpr float CROUCH_HALF_H   = MovementConfig::CROUCH_HALF_H;  // 0.675m
+    inline constexpr float MAX_STEP_SIZE   = 0.45f;    // 0.45m max step-up height (45cm stairs/curb)
+    inline constexpr float SKIN_OFFSET     = 0.005f;   // 5mm precision floor to prevent penetration & jitter
     inline constexpr float GROUND_NORMAL_Z = 0.7f;     // Slopes steeper than ~45 degrees are not walkable
 }
 

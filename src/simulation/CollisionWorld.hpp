@@ -63,6 +63,12 @@ public:
         size_t indexCount
     ) noexcept;
 
+    /// Read-only accessors for currently loaded static level collision geometry (for debug wireframe rendering)
+    [[nodiscard]] const float* GetStaticVertices() const noexcept;
+    [[nodiscard]] size_t GetStaticVertexCount() const noexcept;
+    [[nodiscard]] const uint32_t* GetStaticIndices() const noexcept;
+    [[nodiscard]] size_t GetStaticIndexCount() const noexcept;
+
     /// Sweeps a vertical capsule through the world against static level geometry.
     /// Strictly zero heap allocations on the query hot path.
     [[nodiscard]] SweepHit SweepCapsule(

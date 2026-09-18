@@ -5,6 +5,7 @@
 #include <cmath>
 #include <type_traits>
 #include <algorithm>
+#include <array>
 
 namespace simulation {
 
@@ -137,6 +138,37 @@ struct PlayerStateHot {
     bool     onGround{false};             // 1 byte
     uint8_t  _padding[11]{};              // 11 bytes padding to reach 64 bytes exactly
 };
+
+// -----------------------------------------------------------------------------
+// Oriented Bounding Box (OBB) Definition (Standard Layout POD)
+// -----------------------------------------------------------------------------
+struct OBB {
+    Vec3 center{0.0f, 0.0f, 0.0f};
+    Vec3 extents{0.0f, 0.0f, 0.0f}; // Half-dimensions along local axes
+    Vec3 axes[3]{                   // 3 orthonormal basis axes
+        {1.0f, 0.0f, 0.0f},
+        {0.0f, 1.0f, 0.0f},
+        {0.0f, 0.0f, 1.0f}
+    };
+};
+
+enum class HitboxBone : uint8_t {
+    Head   = 0,
+    Chest  = 1,
+    Pelvis = 2,
+    Arms   = 3,
+    Legs   = 4,
+    Count  = 5
+};
+
+struct HitboxSet {
+    std::array<OBB, static_cast<size_t>(HitboxBone::Count)> bones{};
+};
+
+static_assert(std::is_standard_layout_v<OBB> && std::is_trivially_copyable_v<OBB>,
+              "OBB must be standard layout POD!");
+static_assert(std::is_standard_layout_v<HitboxSet> && std::is_trivially_copyable_v<HitboxSet>,
+              "HitboxSet must be standard layout POD!");
 
 // -----------------------------------------------------------------------------
 // Static Asserts Enforcing Cache-Line Sizing, Standard Layout, and Trivially Copyable

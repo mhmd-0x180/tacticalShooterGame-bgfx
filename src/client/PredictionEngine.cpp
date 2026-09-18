@@ -67,7 +67,14 @@ void PredictionEngine::OnServerSnapshotReceived(
         return;
     }
 
-    if (ackSequence == 0 || ackSequence > m_latestSequence) {
+    if (ackSequence == 0) {
+        if (m_latestSequence == 0) {
+            m_predictedState = authoritativeState;
+        }
+        return;
+    }
+
+    if (ackSequence > m_latestSequence) {
         return;
     }
 

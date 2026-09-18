@@ -6,7 +6,12 @@
 #include <array>
 #include <vector>
 #include <cstdint>
+#include <cstring>
 #include <bit>
+
+#include <filesystem>
+#include <algorithm>
+#include <cmath>
 
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
@@ -21,12 +26,15 @@
 #endif
 
 #include "core/CrashHandler.hpp"
+#include "core/GltfImporter.hpp"
 #include "core/StateVerification.hpp"
 #include "core/BitStream.hpp"
 #include "core/RingBuffer.hpp"
 #include "simulation/SimulationTypes.hpp"
 #include "simulation/CollisionWorld.hpp"
 #include "simulation/PlayerController.hpp"
+#include "server/ServerConsoleInput.hpp"
+#include "server/BotController.hpp"
 
 namespace server {
 
@@ -49,6 +57,7 @@ struct ClientSession {
     HSteamNetConnection                                      connection{k_HSteamNetConnection_Invalid};
     bool                                                     active{false};
     uint32_t                                                 lastReceivedSeq{0};
+    uint32_t                                                 lastSimulatedSeq{0};
     simulation::PlayerStateHot                               state{};
     core::RingBuffer<simulation::UserCommand, CMD_BUFFER_SZ> commandQueue{};
 };
@@ -60,67 +69,174 @@ static HSteamNetPollGroup                     g_pollGroup{k_HSteamNetPollGroup_I
 static std::atomic<bool>                      g_running{true};
 static simulation::CollisionWorld             g_collisionWorld{};
 
+// Bot System: Server-side entities that produce synthetic UserCommands
+inline constexpr size_t MAX_BOTS = 4;
+struct BotSlot {
+    bool                        active{false};
+    BotConfig                   config{};
+    BotState                    botState{};
+    simulation::PlayerStateHot  playerState{};
+};
+static std::array<BotSlot, MAX_BOTS> g_bots{};
+
 void SignalHandler(int) {
     g_running.store(false, std::memory_order_relaxed);
 }
 
 // -----------------------------------------------------------------------------
-// Server Physical Arena Setup (Identical to Client Greybox Geometry)
+// Server Physical Arena Setup (Identical to Client glTF Map Geometry)
 // -----------------------------------------------------------------------------
 void InitializeArenaGeometry() {
     std::vector<float>    physicsVerts;
     std::vector<uint32_t> physicsIndices;
 
-    auto addQuad = [&](float x0, float y0, float z0,
-                       float x1, float y1, float z1,
-                       float x2, float y2, float z2,
-                       float x3, float y3, float z3) {
-        const uint32_t baseIdx = static_cast<uint32_t>(physicsVerts.size() / 3);
-
-        const float qv[12] = { x0, y0, z0,  x1, y1, z1,  x2, y2, z2,  x3, y3, z3 };
-        physicsVerts.insert(physicsVerts.end(), qv, qv + 12);
-
-        physicsIndices.push_back(baseIdx + 0);
-        physicsIndices.push_back(baseIdx + 1);
-        physicsIndices.push_back(baseIdx + 2);
-        physicsIndices.push_back(baseIdx + 2);
-        physicsIndices.push_back(baseIdx + 3);
-        physicsIndices.push_back(baseIdx + 0);
+    auto resolveMap = [](const std::string& filename) -> std::string {
+        const std::string searchPaths[] = {
+            "assets/maps/" + filename,
+            "bin/assets/maps/" + filename,
+            "../assets/maps/" + filename,
+            "../../assets/maps/" + filename,
+            "../../../assets/maps/" + filename,
+            filename
+        };
+        for (const auto& sp : searchPaths) {
+            if (std::filesystem::exists(sp)) {
+                return sp;
+            }
+        }
+        return "";
     };
 
-    auto addBox = [&](float minX, float maxX, float minY, float maxY, float minZ, float maxZ) {
-        // Top (+Z)
-        addQuad(minX, minY, maxZ,  maxX, minY, maxZ,  maxX, maxY, maxZ,  minX, maxY, maxZ);
-        // Bottom (-Z)
-        addQuad(minX, maxY, minZ,  maxX, maxY, minZ,  maxX, minY, minZ,  minX, minY, minZ);
-        // North (+Y)
-        addQuad(minX, maxY, minZ,  maxX, maxY, minZ,  maxX, maxY, maxZ,  minX, maxY, maxZ);
-        // South (-Y)
-        addQuad(maxX, minY, minZ,  minX, minY, minZ,  minX, minY, maxZ,  maxX, minY, maxZ);
-        // East (+X)
-        addQuad(maxX, minY, minZ,  maxX, maxY, minZ,  maxX, maxY, maxZ,  maxX, minY, maxZ);
-        // West (-X)
-        addQuad(minX, maxY, minZ,  minX, minY, minZ,  minX, minY, maxZ,  minX, maxY, maxZ);
+    struct MapLoadState {
+        std::string filename;
+        std::string resolvedPath;
+        core::ImportedMesh meshData;
+        float rawMinX{1e9f}, rawMinY{1e9f}, rawMinZ{1e9f};
+        float rawMaxX{-1e9f}, rawMaxY{-1e9f}, rawMaxZ{-1e9f};
+        float rawSpanX{0.0f}, rawSpanY{0.0f}, rawSpanZ{0.0f};
+        float scaleFactor{1.0f};
+        float scaledSpanX{0.0f}, scaledSpanY{0.0f}, scaledSpanZ{0.0f};
+        float worldOffsetX{0.0f}, worldOffsetY{0.0f};
+        float groundZ{0.0f};
+        bool  loaded{false};
     };
 
-    constexpr float halfW = 600.0f;
-    constexpr float halfL = 600.0f;
-    constexpr float height = 240.0f;
+    MapLoadState mapTest{"testMap.glb", "", {}, 1e9f, 1e9f, 1e9f, -1e9f, -1e9f, -1e9f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false};
+    MapLoadState mapIndustrial{"industrialZone.glb", "", {}, 1e9f, 1e9f, 1e9f, -1e9f, -1e9f, -1e9f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false};
 
-    // Floor (z = 0)
-    addQuad(-halfW, -halfL, 0.0f,   halfW, -halfL, 0.0f,   halfW,  halfL, 0.0f,  -halfW,  halfL, 0.0f);
-    // Ceiling (z = height)
-    addQuad(-halfW,  halfL, height,  halfW,  halfL, height,  halfW, -halfL, height, -halfW, -halfL, height);
-    // 4 Walls
-    addQuad(-halfW, -halfL, 0.0f,    halfW, -halfL, 0.0f,   halfW, -halfL, height, -halfW, -halfL, height);
-    addQuad( halfW,  halfL, 0.0f,   -halfW,  halfL, 0.0f,  -halfW,  halfL, height,  halfW,  halfL, height);
-    addQuad(-halfW,  halfL, 0.0f,   -halfW, -halfL, 0.0f,  -halfW, -halfL, height, -halfW,  halfL, height);
-    addQuad( halfW, -halfL, 0.0f,    halfW,  halfL, 0.0f,   halfW,  halfL, height,  halfW, -halfL, height);
+    auto importMapAsset = [&](MapLoadState& state) {
+        state.resolvedPath = resolveMap(state.filename);
+        if (state.resolvedPath.empty()) {
+            std::cout << "[Server] Map file '" << state.filename << "' not found in search paths." << std::endl;
+            return;
+        }
 
-    // 3 Tactical Obstacles
-    addBox(-200.0f, -120.0f, -180.0f, -100.0f, 0.0f, 72.0f);
-    addBox( 120.0f,  200.0f,  100.0f,  180.0f, 0.0f, 72.0f);
-    addBox( -50.0f,   50.0f,  150.0f,  250.0f, 0.0f, 96.0f);
+        state.meshData = core::ImportGltfMeshAll(state.resolvedPath);
+        if (!state.meshData.success || state.meshData.vertices.empty()) {
+            std::cerr << "[Server] Failed to import map '" << state.resolvedPath << "': " << state.meshData.errorMessage << std::endl;
+            return;
+        }
+
+        for (const auto& v : state.meshData.vertices) {
+            state.rawMinX = std::min(state.rawMinX, v.pos[0]);
+            state.rawMinY = std::min(state.rawMinY, v.pos[1]);
+            state.rawMinZ = std::min(state.rawMinZ, v.pos[2]);
+            state.rawMaxX = std::max(state.rawMaxX, v.pos[0]);
+            state.rawMaxY = std::max(state.rawMaxY, v.pos[1]);
+            state.rawMaxZ = std::max(state.rawMaxZ, v.pos[2]);
+        }
+
+        state.rawSpanX = state.rawMaxX - state.rawMinX;
+        state.rawSpanY = state.rawMaxY - state.rawMinY;
+        state.rawSpanZ = state.rawMaxZ - state.rawMinZ;
+
+        state.scaleFactor = 1.0f;
+        state.groundZ = (state.rawMinZ < -0.1f) ? 0.0f : state.rawMinZ;
+
+        state.scaledSpanX = state.rawSpanX * state.scaleFactor;
+        state.scaledSpanY = state.rawSpanY * state.scaleFactor;
+        state.scaledSpanZ = state.rawSpanZ * state.scaleFactor;
+        state.loaded = true;
+
+        std::cout << "[Server] Imported map '" << state.filename << "' ("
+                  << state.scaledSpanX << "m x " << state.scaledSpanY << "m x " << state.scaledSpanZ << "m)" << std::endl;
+    };
+
+    importMapAsset(mapTest);
+    importMapAsset(mapIndustrial);
+
+    constexpr float MAP_SEPARATION_GAP = 20.0f; // 20 meters
+    if (mapTest.loaded && mapIndustrial.loaded) {
+        mapTest.worldOffsetX       = -(mapTest.scaledSpanX * 0.5f + MAP_SEPARATION_GAP * 0.5f);
+        mapTest.worldOffsetY       = 0.0f;
+        mapIndustrial.worldOffsetX = +(mapIndustrial.scaledSpanX * 0.5f + MAP_SEPARATION_GAP * 0.5f);
+        mapIndustrial.worldOffsetY = 0.0f;
+    } else if (mapTest.loaded) {
+        mapTest.worldOffsetX = 0.0f;
+        mapTest.worldOffsetY = 0.0f;
+    } else if (mapIndustrial.loaded) {
+        mapIndustrial.worldOffsetX = 0.0f;
+        mapIndustrial.worldOffsetY = 0.0f;
+    }
+
+    auto appendMapGeometry = [&](const MapLoadState& state) {
+        if (!state.loaded) return;
+
+        const float centerRawX = (state.rawMinX + state.rawMaxX) * 0.5f;
+        const float centerRawY = (state.rawMinY + state.rawMaxY) * 0.5f;
+
+        const uint32_t physBase = static_cast<uint32_t>(physicsVerts.size() / 3);
+
+        physicsVerts.reserve(physicsVerts.size() + state.meshData.vertices.size() * 3);
+
+        for (const auto& v : state.meshData.vertices) {
+            const float px = (v.pos[0] - centerRawX) * state.scaleFactor + state.worldOffsetX;
+            const float py = (v.pos[1] - centerRawY) * state.scaleFactor + state.worldOffsetY;
+            const float pz = std::max(0.0f, (v.pos[2] - state.groundZ) * state.scaleFactor);
+
+            physicsVerts.push_back(px);
+            physicsVerts.push_back(py);
+            physicsVerts.push_back(pz);
+        }
+
+        physicsIndices.reserve(physicsIndices.size() + state.meshData.indices.size());
+
+        for (uint32_t idx : state.meshData.indices) {
+            physicsIndices.push_back(physBase + idx);
+        }
+    };
+
+    appendMapGeometry(mapTest);
+    appendMapGeometry(mapIndustrial);
+
+    // Physical ground plane: clean, non-overlapping 2x2 grid covering outerSize = 1000m (identical to ClientApp)
+    auto addPhysicsQuad = [&](float x0, float y0, float x1, float y1, float z) {
+        const uint32_t physBase = static_cast<uint32_t>(physicsVerts.size() / 3);
+        const float qv[4][3] = {
+            { x0, y0, z },
+            { x1, y0, z },
+            { x1, y1, z },
+            { x0, y1, z }
+        };
+        for (const auto& p : qv) {
+            physicsVerts.push_back(p[0]);
+            physicsVerts.push_back(p[1]);
+            physicsVerts.push_back(p[2]);
+        }
+        physicsIndices.push_back(physBase + 0);
+        physicsIndices.push_back(physBase + 1);
+        physicsIndices.push_back(physBase + 2);
+        physicsIndices.push_back(physBase + 2);
+        physicsIndices.push_back(physBase + 3);
+        physicsIndices.push_back(physBase + 0);
+    };
+
+    constexpr float outerSize = 1000.0f;
+    constexpr float groundZ   = 0.0f;
+    addPhysicsQuad(-outerSize, -outerSize, 0.0f, 0.0f, groundZ);
+    addPhysicsQuad(0.0f, -outerSize, outerSize, 0.0f, groundZ);
+    addPhysicsQuad(-outerSize, 0.0f, 0.0f, outerSize, groundZ);
+    addPhysicsQuad(0.0f, 0.0f, outerSize, outerSize, groundZ);
 
     g_collisionWorld.LoadStaticMesh(
         physicsVerts.data(),
@@ -129,7 +245,9 @@ void InitializeArenaGeometry() {
         physicsIndices.size()
     );
 
-    std::cout << "[Server] Physical arena geometry loaded into Jolt Physics." << std::endl;
+    std::cout << "[Server] Physical arena geometry loaded into Jolt Physics ("
+              << (physicsVerts.size() / 3) << " vertices, "
+              << (physicsIndices.size() / 3) << " triangles)." << std::endl;
 }
 
 // -----------------------------------------------------------------------------
@@ -159,17 +277,21 @@ void OnConnectionStatusChanged(SteamNetConnectionStatusChangedCallback_t* info) 
                 client.connection = info->m_hConn;
                 client.active = true;
                 client.lastReceivedSeq = 0;
+                client.lastSimulatedSeq = 0;
                 client.commandQueue.Clear();
 
-                // Initialize spawn state
+                // Initialize spawn state: offset by slot so multiple clients spawn near each other without intersecting
                 client.state = simulation::PlayerStateHot{};
-                client.state.position = simulation::Vec3{0.0f, -200.0f, simulation::KinematicConfig::STAND_HALF_H};
+                const float spawnX = (slot == 0) ? -2.5f : (slot == 1) ? 2.5f : static_cast<float>((slot - 1) * 3);
+                client.state.position = simulation::Vec3{spawnX, -5.0f, simulation::KinematicConfig::STAND_HALF_H};
                 client.state.velocity = simulation::Vec3{0.0f, 0.0f, 0.0f};
+                client.state.viewAngles = simulation::Vec2{0.0f, 90.0f};
                 client.state.health   = 100;
                 client.state.armor    = 100;
                 client.state.onGround = true;
 
-                std::cout << "[Server] Client accepted into slot " << slot << std::endl;
+                std::cout << "[Server] Client accepted into slot " << slot
+                          << " at spawn (" << spawnX << ", -5.0, " << simulation::KinematicConfig::STAND_HALF_H << ")" << std::endl;
             } else {
                 std::cerr << "[Server] Server is full! Rejecting." << std::endl;
                 g_netSockets->CloseConnection(info->m_hConn, 1001, "Server full", false);
@@ -256,8 +378,44 @@ void PollIncomingPackets() {
 // -----------------------------------------------------------------------------
 // Fixed 128-Tick Authoritative Simulation & Snapshot Broadcast
 // -----------------------------------------------------------------------------
+
+// Helper: Serialize a PlayerStateHot for a remote entity into the snapshot writer
+static void WriteRemoteEntity(core::BitWriter& writer, uint32_t entityId, const simulation::PlayerStateHot& state) noexcept {
+    writer.WriteBits(entityId, 8);
+    writer.WriteBits(std::bit_cast<uint32_t>(state.position.x), 32);
+    writer.WriteBits(std::bit_cast<uint32_t>(state.position.y), 32);
+    writer.WriteBits(std::bit_cast<uint32_t>(state.position.z), 32);
+    writer.WriteBits(std::bit_cast<uint32_t>(state.velocity.x), 32);
+    writer.WriteBits(std::bit_cast<uint32_t>(state.velocity.y), 32);
+    writer.WriteBits(std::bit_cast<uint32_t>(state.velocity.z), 32);
+    writer.WriteBits(std::bit_cast<uint32_t>(state.viewAngles.x), 32);
+    writer.WriteBits(std::bit_cast<uint32_t>(state.viewAngles.y), 32);
+    writer.WriteBits(state.flags, 32);
+    writer.WriteBits(static_cast<uint16_t>(state.health), 16);
+    writer.WriteBits(static_cast<uint16_t>(state.armor), 16);
+    writer.WriteFlag(state.onGround);
+}
+
 void ExecuteTick(uint32_t currentTick) {
-    uint8_t snapshotPayload[128];
+    // 0. Step all active bots through the same simulation path as real clients
+    for (size_t b = 0; b < MAX_BOTS; ++b) {
+        BotSlot& bot = g_bots[b];
+        if (!bot.active) continue;
+
+        simulation::UserCommand botCmd = GenerateBotCommand(
+            bot.botState, bot.config, bot.playerState, currentTick
+        );
+
+        bot.playerState = simulation::StepPlayer(
+            bot.playerState,
+            botCmd,
+            g_collisionWorld,
+            simulation::TICK_DELTA
+        );
+    }
+
+    // Expanded snapshot buffer to accommodate remote entities
+    uint8_t snapshotPayload[512];
 
     for (size_t i = 0; i < MAX_CLIENTS; ++i) {
         ClientSession& client = g_clients[i];
@@ -266,6 +424,7 @@ void ExecuteTick(uint32_t currentTick) {
         // 1. Drain and simulate all pending unacknowledged client commands
         while (!client.commandQueue.Empty()) {
             const simulation::UserCommand cmd = client.commandQueue.Oldest();
+            client.commandQueue.Pop();
 
             // Run deterministic kinematic mover with Jolt swept capsule collision & step-ups
             client.state = simulation::StepPlayer(
@@ -274,21 +433,18 @@ void ExecuteTick(uint32_t currentTick) {
                 g_collisionWorld,
                 simulation::TICK_DELTA
             );
-
-            // Pop command from ring buffer (by advancing count)
-            // RingBuffer handles circular entries; clear queue once processed
-            client.commandQueue.Clear();
-            break;
+            client.lastSimulatedSeq = cmd.sequenceNumber;
         }
 
         // 2. Build authoritative snapshot payload
+        std::memset(snapshotPayload, 0, sizeof(snapshotPayload));
         core::BitWriter writer(snapshotPayload, sizeof(snapshotPayload));
 
         writer.WriteBits(PacketType::SERVER_SNAPSHOT, 8);
-        writer.WriteBits(client.lastReceivedSeq, 32);
+        writer.WriteBits(client.lastSimulatedSeq, 32);
         writer.WriteBits(currentTick, 32);
 
-        // Bit-pack authoritative PlayerStateHot fields
+        // Bit-pack authoritative PlayerStateHot fields (local client's own state)
         writer.WriteBits(std::bit_cast<uint32_t>(client.state.position.x), 32);
         writer.WriteBits(std::bit_cast<uint32_t>(client.state.position.y), 32);
         writer.WriteBits(std::bit_cast<uint32_t>(client.state.position.z), 32);
@@ -313,6 +469,35 @@ void ExecuteTick(uint32_t currentTick) {
         const uint64_t stateHash = core::HashPlayerState(client.state);
         writer.WriteBits(static_cast<uint32_t>(stateHash & 0xFFFFFFFFULL), 32);
         writer.WriteBits(static_cast<uint32_t>((stateHash >> 32) & 0xFFFFFFFFULL), 32);
+
+        // 2b. Append remote entities visible to this client
+        //     (other real clients + all active bots)
+        uint8_t remoteCount = 0;
+
+        // Count remote entities
+        for (size_t j = 0; j < MAX_CLIENTS; ++j) {
+            if (j != i && g_clients[j].active) ++remoteCount;
+        }
+        for (size_t b = 0; b < MAX_BOTS; ++b) {
+            if (g_bots[b].active) ++remoteCount;
+        }
+
+        writer.WriteBits(remoteCount, 8);
+
+        // Write other real clients
+        for (size_t j = 0; j < MAX_CLIENTS; ++j) {
+            if (j != i && g_clients[j].active) {
+                // Entity IDs 0-15 = real clients
+                WriteRemoteEntity(writer, static_cast<uint32_t>(j), g_clients[j].state);
+            }
+        }
+
+        // Write active bots (entity IDs 100+)
+        for (size_t b = 0; b < MAX_BOTS; ++b) {
+            if (g_bots[b].active) {
+                WriteRemoteEntity(writer, static_cast<uint32_t>(100 + b), g_bots[b].playerState);
+            }
+        }
 
         writer.WriteAlign();
 
@@ -395,6 +580,8 @@ int main(int argc, char* argv[]) {
     std::cout << "[Server] Listening on UDP 127.0.0.1:" << server::SERVER_PORT << "..." << std::endl;
     std::cout << "[Server] Authoritative simulation running at " << simulation::TICK_RATE << " Hz." << std::endl;
 
+    server::StartConsoleInput();
+
     // 4. Fixed 128 Hz Monotonic Clock Loop
     using Clock = std::chrono::steady_clock;
     using Nanoseconds = std::chrono::nanoseconds;
@@ -419,6 +606,9 @@ int main(int argc, char* argv[]) {
         // Poll incoming network packets
         server::PollIncomingPackets();
 
+        // Drain console input lines and dispatch commands
+        server::PollConsoleInput();
+
         // Drain fixed 128 Hz ticks
         while (accumulator >= TICK_DURATION) {
             server::ExecuteTick(serverTick);
@@ -437,6 +627,7 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    server::StopConsoleInput();
     std::cout << "[Server] Initiating graceful shutdown..." << std::endl;
 
     for (size_t i = 0; i < server::MAX_CLIENTS; ++i) {

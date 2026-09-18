@@ -118,11 +118,16 @@ public:
         const PointLight* lights,
         uint32_t lightCount,
         const DirectionalLight* dirLight = nullptr,
+        std::function<void(VkCommandBuffer, const float[16])> onRenderDebug = nullptr,
         std::function<void(VkCommandBuffer, VkPipelineLayout)> onRenderViewModel = nullptr,
         std::function<void()> onRenderUI = nullptr
     ) noexcept;
 
     [[nodiscard]] VkPipelineLayout GetGraphicsPipelineLayout() const noexcept { return m_graphicsPipelineLayout; }
+    [[nodiscard]] VkDescriptorSetLayout GetMaterialDescriptorSetLayout() const noexcept { return m_materialSetLayout; }
+    [[nodiscard]] VkDescriptorSet GetDefaultWhiteDescriptorSet() const noexcept { return m_whiteDescriptorSet; }
+    [[nodiscard]] VkSampler GetMaterialSampler() const noexcept { return m_materialSampler; }
+    [[nodiscard]] VkDescriptorPool GetDescriptorPool() const noexcept { return m_descriptorPool; }
     [[nodiscard]] RenderPassForward& GetRenderPass() noexcept { return m_renderPass; }
     [[nodiscard]] ClusteredLighting& GetClusteredLighting() noexcept { return m_clusteredLighting; }
     [[nodiscard]] uint32_t GetCurrentFrame() const noexcept { return m_currentFrame; }
@@ -154,9 +159,30 @@ private:
     ClusteredLighting    m_clusteredLighting{};
 
     // Pipelines & Layouts
-    VkDescriptorSetLayout m_descriptorSetLayout{VK_NULL_HANDLE};
+    VkDescriptorSetLayout m_cameraSetLayout{VK_NULL_HANDLE};    // Set 0: Camera UBO
+    VkDescriptorSetLayout m_lightingSetLayout{VK_NULL_HANDLE};  // Set 1: Clustered Lighting SSBOs
+    VkDescriptorSetLayout m_materialSetLayout{VK_NULL_HANDLE};  // Set 2: Material Albedo Map
+
     VkDescriptorPool      m_descriptorPool{VK_NULL_HANDLE};
-    std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> m_descriptorSets{};
+    std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> m_cameraDescriptorSets{};
+    std::array<VkDescriptorSet, MAX_FRAMES_IN_FLIGHT> m_lightingDescriptorSets{};
+
+    // Camera UBO (Double-buffered)
+    struct CameraUBO {
+        float viewProj[16];
+        float view[16];
+        float cameraPos[4];
+    };
+    std::array<VkBuffer, MAX_FRAMES_IN_FLIGHT>      m_cameraBuffers{};
+    std::array<VmaAllocation, MAX_FRAMES_IN_FLIGHT> m_cameraAllocations{};
+    std::array<void*, MAX_FRAMES_IN_FLIGHT>         m_cameraMapped{};
+
+    // Persistent 1x1 Default White Fallback Texture (Set 2)
+    VkImage               m_whiteImage{VK_NULL_HANDLE};
+    VmaAllocation         m_whiteAllocation{VK_NULL_HANDLE};
+    VkImageView           m_whiteImageView{VK_NULL_HANDLE};
+    VkSampler             m_materialSampler{VK_NULL_HANDLE};
+    VkDescriptorSet       m_whiteDescriptorSet{VK_NULL_HANDLE};
 
     VkPipelineLayout      m_graphicsPipelineLayout{VK_NULL_HANDLE};
     VkPipeline            m_graphicsPipeline{VK_NULL_HANDLE};

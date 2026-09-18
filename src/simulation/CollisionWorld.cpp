@@ -139,6 +139,10 @@ struct CollisionWorld::Impl {
     JPH::Ref<JPH::Shape>                    standingCapsuleShape{};
     JPH::Ref<JPH::Shape>                    crouchingCapsuleShape{};
 
+    // Retained copy of active static collision geometry for debug wireframe rendering (r_drawclip)
+    std::vector<float>                      staticVertices{};
+    std::vector<uint32_t>                   staticIndices{};
+
     // Helper: Creates a vertical capsule aligned with the world Z-axis
     static JPH::Ref<JPH::Shape> CreateVerticalCapsule(float radius, float halfHeight) {
         // Jolt capsules default to Y-axis orientation; rotate 90 degrees around X to align with Z-axis
@@ -258,6 +262,9 @@ void CollisionWorld::Shutdown() noexcept {
     m_impl->physicsSystem         = nullptr;
     m_impl->jobSystem             = nullptr;
     m_impl->tempAllocator         = nullptr;
+
+    m_impl->staticVertices.clear();
+    m_impl->staticIndices.clear();
 }
 
 void CollisionWorld::LoadStaticMesh(
@@ -269,6 +276,10 @@ void CollisionWorld::LoadStaticMesh(
     if (!m_impl || !m_impl->physicsSystem || !vertices || vertCount == 0 || !indices || indexCount == 0) {
         return;
     }
+
+    // Retain a local copy of static mesh for immediate-mode debug wireframe drawing (r_drawclip)
+    m_impl->staticVertices.assign(vertices, vertices + vertCount * 3);
+    m_impl->staticIndices.assign(indices, indices + indexCount);
 
     auto& bodyInterface = m_impl->physicsSystem->GetBodyInterface();
 
@@ -330,6 +341,22 @@ void CollisionWorld::LoadStaticMesh(
     m_impl->physicsSystem->OptimizeBroadPhase();
 }
 
+const float* CollisionWorld::GetStaticVertices() const noexcept {
+    return (m_impl && !m_impl->staticVertices.empty()) ? m_impl->staticVertices.data() : nullptr;
+}
+
+size_t CollisionWorld::GetStaticVertexCount() const noexcept {
+    return m_impl ? (m_impl->staticVertices.size() / 3) : 0;
+}
+
+const uint32_t* CollisionWorld::GetStaticIndices() const noexcept {
+    return (m_impl && !m_impl->staticIndices.empty()) ? m_impl->staticIndices.data() : nullptr;
+}
+
+size_t CollisionWorld::GetStaticIndexCount() const noexcept {
+    return m_impl ? m_impl->staticIndices.size() : 0;
+}
+
 SweepHit CollisionWorld::SweepCapsule(
     Vec3 start,
     Vec3 delta,
@@ -350,7 +377,7 @@ SweepHit CollisionWorld::SweepCapsule(
     }
 
     // Select pre-allocated vertical capsule matching requested stance
-    const bool isCrouched = halfHeight < (MovementConfig::STAND_HALF_H - 1.0f);
+    const bool isCrouched = halfHeight < (MovementConfig::STAND_HALF_H - 0.05f);
     JPH::Ref<JPH::Shape> shape = isCrouched ? m_impl->crouchingCapsuleShape : m_impl->standingCapsuleShape;
     if (!shape) {
         shape = Impl::CreateVerticalCapsule(radius, halfHeight);

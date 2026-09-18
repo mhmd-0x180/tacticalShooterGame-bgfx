@@ -1,0 +1,36 @@
+<rml>
+<head>
+    <title>Tactical HUD</title>
+    <link type="text/rcss" href="hud.rcss"/>
+</head>
+<body>
+    <div id="hud-root">
+        <!-- Center Screen: Crosshair and Hit Marker -->
+        <div id="crosshair-anchor">
+            <div id="crosshair">
+                <div class="ch-bar ch-top"></div>
+                <div class="ch-bar ch-bottom"></div>
+                <div class="ch-bar ch-left"></div>
+                <div class="ch-bar ch-right"></div>
+                <div class="ch-dot"></div>
+            </div>
+            <div id="hit-marker" class="hidden">
+                <div class="hm-line hm-1"></div>
+                <div class="hm-line hm-2"></div>
+            </div>
+        </div>
+
+        <!-- Bottom Left: Health Status Display -->
+        <div id="health-panel">
+            <div class="panel-label">+ HEALTH</div>
+            <div id="health-value">100</div>
+        </div>
+
+        <!-- Bottom Right: Ammo & Reloading Display -->
+        <div id="ammo-panel">
+            <div class="panel-label">AMMO</div>
+            <div id="ammo-display">7 / 35</div>
+        </div>
+    </div>
+</body>
+</rml>

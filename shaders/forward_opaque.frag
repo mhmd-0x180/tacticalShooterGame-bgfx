@@ -46,19 +46,25 @@ struct LightGrid {
 };
 
 // -----------------------------------------------------------------------------
-// Descriptor Bindings (Set 0)
+// Descriptor Bindings
+// Set 1: Clustered Forward+ SSBO Structures
 // -----------------------------------------------------------------------------
-layout(std430, set = 0, binding = 1) readonly buffer LightBuffer {
+layout(std430, set = 1, binding = 1) readonly buffer LightBuffer {
     PointLight lights[];
 };
 
-layout(std430, set = 0, binding = 2) readonly buffer LightGridBuffer {
+layout(std430, set = 1, binding = 2) readonly buffer LightGridBuffer {
     LightGrid lightGrid[];
 };
 
-layout(std430, set = 0, binding = 3) readonly buffer GlobalLightIndexList {
+layout(std430, set = 1, binding = 3) readonly buffer GlobalLightIndexList {
     uint globalLightIndexList[];
 };
+
+// -----------------------------------------------------------------------------
+// Set 2: Material Albedo Map
+// -----------------------------------------------------------------------------
+layout(set = 2, binding = 0) uniform sampler2D uAlbedoMap;
 
 void main() {
     // Unpack Clustered Grid Dimensions
@@ -84,9 +90,13 @@ void main() {
     // 4. Fetch LightGrid Range for this cluster
     const LightGrid gridEntry = lightGrid[clusterIndex];
 
+    // Fetch Albedo from Material Texture Map (Set 2) and modulate with vertex color
+    const vec4 texColor  = texture(uAlbedoMap, vUV);
+    const vec4 baseColor = vColor * texColor;
+
     // 5. Baseline Ambient Term (Sky Fill Light)
     const vec3 ambientLight = pc.ambientColor.rgb * (pc.ambientColor.a * 0.15);
-    vec3 accumulatedLight   = ambientLight * vColor.rgb;
+    vec3 accumulatedLight   = ambientLight * baseColor.rgb;
 
     const vec3 N = normalize(vViewNormal);
 
@@ -106,7 +116,7 @@ void main() {
         const float NdotH = max(dot(N, H), 0.0);
         const float specFactor = pow(NdotH, 32.0) * pc.sunColor.a * step(0.01, NdotL);
 
-        accumulatedLight += (vColor.rgb * diffuseSun) + (pc.sunColor.rgb * specFactor);
+        accumulatedLight += (baseColor.rgb * diffuseSun) + (pc.sunColor.rgb * specFactor);
     }
 
     // 7. Evaluate Dynamic Clustered Point Lights
@@ -137,11 +147,11 @@ void main() {
                 const float attenuation = (window * window) / (dist * dist + 1.0);
 
                 const vec3 lightContribution = light.color * (light.intensity * NdotL * attenuation);
-                accumulatedLight += vColor.rgb * lightContribution;
+                accumulatedLight += baseColor.rgb * lightContribution;
             }
         }
     }
 
     // Output final lit color (MSAA 4x resolved downstream)
-    outColor = vec4(accumulatedLight, vColor.a);
+    outColor = vec4(accumulatedLight, baseColor.a);
 }

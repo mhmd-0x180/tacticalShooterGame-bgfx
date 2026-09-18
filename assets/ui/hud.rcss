@@ -1,0 +1,196 @@
+/*
+ * hud.rcss
+ * High-contrast tactical HUD styling for Tactical Shooter Game.
+ * Hardware-accelerated, transparent background, crisp geometry.
+ */
+
+body {
+    font-family: "Roboto Mono";
+    font-size: 14px;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+}
+
+div {
+    display: block;
+    box-sizing: border-box;
+}
+
+#hud-root {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+}
+
+/* ── Crosshair & Hit Marker Anchor (Dead center of viewport) ── */
+#crosshair-anchor {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 0px;
+    height: 0px;
+}
+
+/* ── Tactical Centered Crosshair ───────────────────────────── */
+#crosshair {
+    position: absolute;
+    left: -12px;
+    top: -12px;
+    width: 24px;
+    height: 24px;
+}
+
+.ch-bar {
+    position: absolute;
+    background-color: #00ffcc;
+    border: 1px solid #000000bb;
+}
+
+.ch-top {
+    left: 11px;
+    top: 0px;
+    width: 2px;
+    height: 6px;
+}
+
+.ch-bottom {
+    left: 11px;
+    top: 18px;
+    width: 2px;
+    height: 6px;
+}
+
+.ch-left {
+    left: 0px;
+    top: 11px;
+    width: 6px;
+    height: 2px;
+}
+
+.ch-right {
+    left: 18px;
+    top: 11px;
+    width: 6px;
+    height: 2px;
+}
+
+.ch-dot {
+    position: absolute;
+    left: 11px;
+    top: 11px;
+    width: 2px;
+    height: 2px;
+    background-color: #00ffcc;
+}
+
+/* ── Hit Marker (Centered X-Shape) ─────────────────────────── */
+#hit-marker {
+    position: absolute;
+    left: -16px;
+    top: -16px;
+    width: 32px;
+    height: 32px;
+}
+
+#hit-marker.hidden {
+    display: none;
+}
+
+.hm-line {
+    position: absolute;
+    left: 4px;
+    top: 15px;
+    width: 24px;
+    height: 2px;
+    background-color: #ffffff;
+}
+
+.hm-1 {
+    transform: rotate(45deg);
+}
+
+.hm-2 {
+    transform: rotate(-45deg);
+}
+
+/* Kill marker: intense red with heavier lines */
+#hit-marker.kill .hm-line {
+    background-color: #ef4444;
+    height: 3px;
+}
+
+/* ── Generic Panel Labels ──────────────────────────────────── */
+.panel-label {
+    font-size: 11px;
+    font-weight: bold;
+    color: #8e8e8e;
+    letter-spacing: 2px;
+    margin-bottom: 2px;
+}
+
+/* ── Bottom Left: Health Panel ─────────────────────────────── */
+#health-panel {
+    position: absolute;
+    bottom: 32px;
+    left: 44px;
+    background-color: #000000b0;
+    border-left: 3px solid #22c55e;
+    border-bottom: 1px solid #262626;
+    border-top: 1px solid #1a1a1a;
+    border-right: 1px solid #1a1a1a;
+    padding: 6px 18px 8px 16px;
+    min-width: 110px;
+}
+
+#health-value {
+    font-size: 34px;
+    font-weight: bold;
+    color: #ffffff;
+    line-height: 34px;
+    letter-spacing: 1px;
+}
+
+#health-value.low {
+    color: #f87171;
+}
+
+#health-value.dead {
+    color: #ef4444;
+    font-size: 26px;
+    letter-spacing: 3px;
+}
+
+/* ── Bottom Right: Ammo Panel ──────────────────────────────── */
+#ammo-panel {
+    position: absolute;
+    bottom: 32px;
+    right: 44px;
+    background-color: #000000b0;
+    border-right: 3px solid #38bdf8;
+    border-bottom: 1px solid #262626;
+    border-top: 1px solid #1a1a1a;
+    border-left: 1px solid #1a1a1a;
+    padding: 6px 16px 8px 18px;
+    min-width: 120px;
+    text-align: right;
+}
+
+#ammo-display {
+    font-size: 34px;
+    font-weight: bold;
+    color: #ffffff;
+    line-height: 34px;
+    letter-spacing: 1px;
+}
+
+#ammo-display.reloading {
+    color: #facc15;
+    font-size: 22px;
+    letter-spacing: 2px;
+}

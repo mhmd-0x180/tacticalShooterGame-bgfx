@@ -224,6 +224,7 @@ endif()
 add_library(simulation STATIC
     src/core/CrashHandler.cpp
     src/core/Logger.cpp
+    src/core/ConsoleVariables.cpp
     src/simulation/PlayerController.cpp
     src/simulation/WeaponSystem.cpp
     src/simulation/CollisionWorld.cpp
@@ -266,7 +267,11 @@ endif()
 add_executable(server
     src/server/ServerMain.cpp
     src/server/LagCompensator.cpp
+    src/server/HitscanResolver.cpp
+    src/server/ServerConsoleInput.cpp
+    src/server/BotController.cpp
     src/core/EntityRegistry.cpp
+    src/core/GltfImporter.cpp
     src/core/MapLoader.cpp
 )
 
@@ -277,12 +282,15 @@ target_include_directories(server
         ${CMAKE_CURRENT_SOURCE_DIR}/src/server
     SYSTEM PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/extern/GameNetworkingSockets/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/cgltf
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/SDL3/include
 )
 
 target_link_libraries(server
     PRIVATE
         simulation
         project_warnings_and_optimizations
+        SDL3::SDL3
         GameNetworkingSockets
         Threads::Threads
 )
@@ -300,17 +308,22 @@ add_executable(client
     src/client/NetworkClient.cpp
     src/client/InputManager.cpp
     src/client/PredictionEngine.cpp
+    src/client/WeaponFeedback.cpp
     src/client/RemoteEntityBuffer.cpp
     src/client/PerformanceMetrics.cpp
     src/client/ui/TelemetryHUD.cpp
+    src/client/ClientConsoleOverlay.cpp
+    src/client/HudOverlay.cpp
     src/client/renderer/VulkanContext.cpp
     src/client/renderer/VulkanDebug.cpp
     src/client/renderer/GpuProfiler.cpp
     src/client/renderer/RenderPassForward.cpp
     src/client/renderer/ClusteredLighting.cpp
     src/client/renderer/MeshBuffer.cpp
+    src/client/renderer/VulkanTextureUpload.cpp
     src/client/renderer/ForwardRenderer.cpp
     src/client/renderer/ViewModelRenderer.cpp
+    src/client/renderer/DebugLinePass.cpp
     src/client/renderer/RmlUiRenderInterface.cpp
     src/core/ResourceManager.cpp
     src/core/EntityRegistry.cpp
@@ -323,6 +336,7 @@ target_include_directories(client
         ${CMAKE_CURRENT_SOURCE_DIR}/src/client
         ${Vulkan_INCLUDE_DIRS}
     SYSTEM PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern
         ${CMAKE_CURRENT_SOURCE_DIR}/extern/VMA/include
         ${CMAKE_CURRENT_SOURCE_DIR}/extern/GameNetworkingSockets/include
         ${CMAKE_CURRENT_SOURCE_DIR}/extern/SDL3/include
@@ -381,12 +395,26 @@ if(GLSLC_EXECUTABLE)
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/forward_opaque.frag
         COMMENT "Compiling forward_opaque.frag to SPIR-V..."
     )
+    add_custom_command(
+        OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.vert.spv
+        COMMAND ${GLSLC_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.vert -o ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.vert.spv
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.vert
+        COMMENT "Compiling debug_line.vert to SPIR-V..."
+    )
+    add_custom_command(
+        OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.frag.spv
+        COMMAND ${GLSLC_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.frag -o ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.frag.spv
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.frag
+        COMMENT "Compiling debug_line.frag to SPIR-V..."
+    )
     add_custom_target(compile_shaders
         DEPENDS
             ${CMAKE_CURRENT_SOURCE_DIR}/shaders/rmlui.vert.spv
             ${CMAKE_CURRENT_SOURCE_DIR}/shaders/rmlui.frag.spv
             ${CMAKE_CURRENT_SOURCE_DIR}/shaders/forward_opaque.vert.spv
             ${CMAKE_CURRENT_SOURCE_DIR}/shaders/forward_opaque.frag.spv
+            ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.vert.spv
+            ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.frag.spv
     )
 endif()
 
@@ -425,8 +453,11 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     set_source_files_properties(
         src/client/renderer/VulkanContext.cpp
         src/client/renderer/VulkanDebug.cpp
+        src/client/renderer/VulkanTextureUpload.cpp
         src/client/renderer/RmlUiRenderInterface.cpp
         src/client/ui/TelemetryHUD.cpp
+        src/client/ClientConsoleOverlay.cpp
+        src/client/HudOverlay.cpp
         PROPERTIES COMPILE_OPTIONS "-Wno-conversion;-Wno-sign-conversion;-Wno-shadow;-Wno-unused-parameter;-Wno-unused-variable;-Wno-missing-field-initializers;-Wno-pedantic"
     )
 endif()

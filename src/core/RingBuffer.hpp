@@ -64,6 +64,13 @@ public:
         m_count = 0;
     }
 
+    /// Pops the oldest element from the buffer.
+    constexpr void Pop() noexcept {
+        if (m_count > 0) {
+            --m_count;
+        }
+    }
+
     [[nodiscard]] constexpr size_t Size() const noexcept {
         return m_count;
     }

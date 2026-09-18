@@ -1,4 +1,5 @@
 #include "ForwardRenderer.hpp"
+#include "VulkanTextureUpload.hpp"
 
 #include <iostream>
 #include <fstream>
@@ -163,14 +164,47 @@ void ForwardRenderer::Shutdown() noexcept {
             m_cullPipelineLayout = VK_NULL_HANDLE;
         }
 
+        // Clean up fallback 1x1 white texture & sampler
+        if (m_whiteImageView != VK_NULL_HANDLE) {
+            vkDestroyImageView(m_device, m_whiteImageView, nullptr);
+            m_whiteImageView = VK_NULL_HANDLE;
+        }
+        if (m_whiteImage != VK_NULL_HANDLE) {
+            vmaDestroyImage(m_allocator, m_whiteImage, m_whiteAllocation);
+            m_whiteImage = VK_NULL_HANDLE;
+            m_whiteAllocation = VK_NULL_HANDLE;
+        }
+        if (m_materialSampler != VK_NULL_HANDLE) {
+            vkDestroySampler(m_device, m_materialSampler, nullptr);
+            m_materialSampler = VK_NULL_HANDLE;
+        }
+
+        // Clean up Camera UBO buffers
+        for (size_t f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
+            if (m_cameraBuffers[f] != VK_NULL_HANDLE) {
+                vmaDestroyBuffer(m_allocator, m_cameraBuffers[f], m_cameraAllocations[f]);
+                m_cameraBuffers[f] = VK_NULL_HANDLE;
+                m_cameraAllocations[f] = VK_NULL_HANDLE;
+                m_cameraMapped[f] = nullptr;
+            }
+        }
+
         if (m_descriptorPool != VK_NULL_HANDLE) {
             vkDestroyDescriptorPool(m_device, m_descriptorPool, nullptr);
             m_descriptorPool = VK_NULL_HANDLE;
         }
 
-        if (m_descriptorSetLayout != VK_NULL_HANDLE) {
-            vkDestroyDescriptorSetLayout(m_device, m_descriptorSetLayout, nullptr);
-            m_descriptorSetLayout = VK_NULL_HANDLE;
+        if (m_materialSetLayout != VK_NULL_HANDLE) {
+            vkDestroyDescriptorSetLayout(m_device, m_materialSetLayout, nullptr);
+            m_materialSetLayout = VK_NULL_HANDLE;
+        }
+        if (m_lightingSetLayout != VK_NULL_HANDLE) {
+            vkDestroyDescriptorSetLayout(m_device, m_lightingSetLayout, nullptr);
+            m_lightingSetLayout = VK_NULL_HANDLE;
+        }
+        if (m_cameraSetLayout != VK_NULL_HANDLE) {
+            vkDestroyDescriptorSetLayout(m_device, m_cameraSetLayout, nullptr);
+            m_cameraSetLayout = VK_NULL_HANDLE;
         }
     }
 
@@ -204,13 +238,30 @@ bool ForwardRenderer::OnResize(uint32_t newWidth, uint32_t newHeight) noexcept {
 }
 
 bool ForwardRenderer::CreateDescriptorSetLayout() noexcept {
-    // 5 Storage Buffer Bindings:
-    // Binding 0: clusterAABBBuffer (COMPUTE)
-    // Binding 1: lightBuffer (COMPUTE | FRAGMENT)
-    // Binding 2: lightGridBuffer (COMPUTE | FRAGMENT)
-    // Binding 3: globalLightIndexListBuffer (COMPUTE | FRAGMENT)
-    // Binding 4: globalLightIndexCounter (COMPUTE)
-    const std::array<VkDescriptorSetLayoutBinding, 5> bindings = {{
+    // -------------------------------------------------------------------------
+    // Set 0: Camera UBO (Vertex & Fragment)
+    // -------------------------------------------------------------------------
+    const VkDescriptorSetLayoutBinding cameraBinding{
+        0,
+        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        1,
+        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+        nullptr
+    };
+
+    VkDescriptorSetLayoutCreateInfo cameraLayoutInfo{};
+    cameraLayoutInfo.sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    cameraLayoutInfo.bindingCount = 1;
+    cameraLayoutInfo.pBindings    = &cameraBinding;
+
+    if (vkCreateDescriptorSetLayout(m_device, &cameraLayoutInfo, nullptr, &m_cameraSetLayout) != VK_SUCCESS) {
+        return false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Set 1: Clustered Lighting 5 Storage Buffers (Compute & Fragment)
+    // -------------------------------------------------------------------------
+    const std::array<VkDescriptorSetLayoutBinding, 5> lightingBindings = {{
         { 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
         { 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },
         { 2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },
@@ -218,45 +269,165 @@ bool ForwardRenderer::CreateDescriptorSetLayout() noexcept {
         { 4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr }
     }};
 
-    VkDescriptorSetLayoutCreateInfo layoutInfo{};
-    layoutInfo.sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layoutInfo.bindingCount = static_cast<uint32_t>(bindings.size());
-    layoutInfo.pBindings    = bindings.data();
+    VkDescriptorSetLayoutCreateInfo lightingLayoutInfo{};
+    lightingLayoutInfo.sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    lightingLayoutInfo.bindingCount = static_cast<uint32_t>(lightingBindings.size());
+    lightingLayoutInfo.pBindings    = lightingBindings.data();
 
-    return vkCreateDescriptorSetLayout(m_device, &layoutInfo, nullptr, &m_descriptorSetLayout) == VK_SUCCESS;
+    if (vkCreateDescriptorSetLayout(m_device, &lightingLayoutInfo, nullptr, &m_lightingSetLayout) != VK_SUCCESS) {
+        return false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Set 2: Material Albedo Map (Fragment)
+    // -------------------------------------------------------------------------
+    const VkDescriptorSetLayoutBinding materialBinding{
+        0,
+        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        1,
+        VK_SHADER_STAGE_FRAGMENT_BIT,
+        nullptr
+    };
+
+    VkDescriptorSetLayoutCreateInfo materialLayoutInfo{};
+    materialLayoutInfo.sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    materialLayoutInfo.bindingCount = 1;
+    materialLayoutInfo.pBindings    = &materialBinding;
+
+    return vkCreateDescriptorSetLayout(m_device, &materialLayoutInfo, nullptr, &m_materialSetLayout) == VK_SUCCESS;
 }
 
 bool ForwardRenderer::CreateDescriptorPoolAndSets() noexcept {
-    const VkDescriptorPoolSize poolSize{
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-        5 * static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT)
-    };
+    const std::array<VkDescriptorPoolSize, 3> poolSizes = {{
+        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) },
+        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5 * static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) },
+        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 32 }
+    }};
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    poolInfo.poolSizeCount = 1;
-    poolInfo.pPoolSizes    = &poolSize;
-    poolInfo.maxSets       = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT);
+    poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
+    poolInfo.pPoolSizes    = poolSizes.data();
+    poolInfo.maxSets       = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT * 2 + 32);
 
     if (vkCreateDescriptorPool(m_device, &poolInfo, nullptr, &m_descriptorPool) != VK_SUCCESS) {
         return false;
     }
 
-    const std::array<VkDescriptorSetLayout, MAX_FRAMES_IN_FLIGHT> layouts = {
-        m_descriptorSetLayout,
-        m_descriptorSetLayout
+    // Allocate Set 0 (Camera UBO) sets
+    const std::array<VkDescriptorSetLayout, MAX_FRAMES_IN_FLIGHT> cameraLayouts = {
+        m_cameraSetLayout,
+        m_cameraSetLayout
     };
+    VkDescriptorSetAllocateInfo camAllocInfo{};
+    camAllocInfo.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    camAllocInfo.descriptorPool     = m_descriptorPool;
+    camAllocInfo.descriptorSetCount = static_cast<uint32_t>(cameraLayouts.size());
+    camAllocInfo.pSetLayouts        = cameraLayouts.data();
 
-    VkDescriptorSetAllocateInfo allocInfo{};
-    allocInfo.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    allocInfo.descriptorPool     = m_descriptorPool;
-    allocInfo.descriptorSetCount = static_cast<uint32_t>(layouts.size());
-    allocInfo.pSetLayouts        = layouts.data();
+    if (vkAllocateDescriptorSets(m_device, &camAllocInfo, m_cameraDescriptorSets.data()) != VK_SUCCESS) {
+        return false;
+    }
 
-    return vkAllocateDescriptorSets(m_device, &allocInfo, m_descriptorSets.data()) == VK_SUCCESS;
+    // Allocate Set 1 (Lighting SSBOs) sets
+    const std::array<VkDescriptorSetLayout, MAX_FRAMES_IN_FLIGHT> lightingLayouts = {
+        m_lightingSetLayout,
+        m_lightingSetLayout
+    };
+    VkDescriptorSetAllocateInfo lightAllocInfo{};
+    lightAllocInfo.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    lightAllocInfo.descriptorPool     = m_descriptorPool;
+    lightAllocInfo.descriptorSetCount = static_cast<uint32_t>(lightingLayouts.size());
+    lightAllocInfo.pSetLayouts        = lightingLayouts.data();
+
+    if (vkAllocateDescriptorSets(m_device, &lightAllocInfo, m_lightingDescriptorSets.data()) != VK_SUCCESS) {
+        return false;
+    }
+
+    // Create double-buffered persistently mapped Camera UBO buffers
+    VkBufferCreateInfo bufInfo{};
+    bufInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bufInfo.size  = sizeof(CameraUBO);
+    bufInfo.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+
+    VmaAllocationCreateInfo allocInfo{};
+    allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+    allocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+
+    for (size_t f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
+        VmaAllocationInfo allocResult{};
+        if (vmaCreateBuffer(m_allocator, &bufInfo, &allocInfo, &m_cameraBuffers[f], &m_cameraAllocations[f], &allocResult) != VK_SUCCESS) {
+            return false;
+        }
+        m_cameraMapped[f] = allocResult.pMappedData;
+    }
+
+    // Create fallback 1x1 default white texture using a transient command pool
+    VkCommandPool tempPool = VK_NULL_HANDLE;
+    VkCommandPoolCreateInfo cmdPoolInfo{};
+    cmdPoolInfo.sType            = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+    cmdPoolInfo.flags            = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+    cmdPoolInfo.queueFamilyIndex = m_context->GetQueueFamilies().graphicsFamily;
+    if (vkCreateCommandPool(m_device, &cmdPoolInfo, nullptr, &tempPool) != VK_SUCCESS) {
+        return false;
+    }
+
+    const bool whiteTexOk = CreateDefaultWhiteTexture(
+        m_device,
+        m_allocator,
+        tempPool,
+        m_context->GetGraphicsQueue(),
+        m_whiteImage,
+        m_whiteAllocation,
+        m_whiteImageView
+    );
+
+    vkDestroyCommandPool(m_device, tempPool, nullptr);
+
+    if (!whiteTexOk) {
+        return false;
+    }
+
+    // Create material linear sampler
+    m_materialSampler = CreateBilinearSampler(m_device);
+    if (m_materialSampler == VK_NULL_HANDLE) {
+        return false;
+    }
+
+    // Create Set 2 fallback white descriptor set
+    m_whiteDescriptorSet = CreateMaterialDescriptorSet(
+        m_device,
+        m_descriptorPool,
+        m_materialSetLayout,
+        m_whiteImageView,
+        m_materialSampler
+    );
+
+    return m_whiteDescriptorSet != VK_NULL_HANDLE;
 }
 
 void ForwardRenderer::UpdateDescriptorSets() noexcept {
+    // 1. Update Set 0 (Camera UBO)
+    for (size_t f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
+        const VkDescriptorBufferInfo camBufInfo{
+            m_cameraBuffers[f],
+            0,
+            sizeof(CameraUBO)
+        };
+
+        VkWriteDescriptorSet write{};
+        write.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet          = m_cameraDescriptorSets[f];
+        write.dstBinding      = 0;
+        write.dstArrayElement = 0;
+        write.descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        write.descriptorCount = 1;
+        write.pBufferInfo     = &camBufInfo;
+
+        vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+    }
+
+    // 2. Update Set 1 (Lighting SSBOs)
     const VkDescriptorBufferInfo bufferInfos[5] = {
         { m_clusteredLighting.GetClusterAABBBuffer(),          0, VK_WHOLE_SIZE },
         { m_clusteredLighting.GetLightBuffer(),                0, VK_WHOLE_SIZE },
@@ -269,7 +440,7 @@ void ForwardRenderer::UpdateDescriptorSets() noexcept {
         std::array<VkWriteDescriptorSet, 5> writes{};
         for (uint32_t b = 0; b < 5; ++b) {
             writes[b].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            writes[b].dstSet          = m_descriptorSets[f];
+            writes[b].dstSet          = m_lightingDescriptorSets[f];
             writes[b].dstBinding      = b;
             writes[b].dstArrayElement = 0;
             writes[b].descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -331,7 +502,7 @@ bool ForwardRenderer::CreatePipelines() noexcept {
     VkPipelineLayoutCreateInfo cullLayoutInfo{};
     cullLayoutInfo.sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     cullLayoutInfo.setLayoutCount         = 1;
-    cullLayoutInfo.pSetLayouts            = &m_descriptorSetLayout;
+    cullLayoutInfo.pSetLayouts            = &m_lightingSetLayout;
     cullLayoutInfo.pushConstantRangeCount = 1;
     cullLayoutInfo.pPushConstantRanges    = &cullPCRange;
 
@@ -375,10 +546,16 @@ bool ForwardRenderer::CreatePipelines() noexcept {
         sizeof(ScenePushConstants)
     };
 
+    const std::array<VkDescriptorSetLayout, 3> graphicsLayouts = {
+        m_cameraSetLayout,
+        m_lightingSetLayout,
+        m_materialSetLayout
+    };
+
     VkPipelineLayoutCreateInfo graphicsLayoutInfo{};
     graphicsLayoutInfo.sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    graphicsLayoutInfo.setLayoutCount         = 1;
-    graphicsLayoutInfo.pSetLayouts            = &m_descriptorSetLayout;
+    graphicsLayoutInfo.setLayoutCount         = static_cast<uint32_t>(graphicsLayouts.size());
+    graphicsLayoutInfo.pSetLayouts            = graphicsLayouts.data();
     graphicsLayoutInfo.pushConstantRangeCount = 1;
     graphicsLayoutInfo.pPushConstantRanges    = &graphicsPCRange;
 
@@ -559,6 +736,7 @@ void ForwardRenderer::RenderFrame(
     const PointLight* lights,
     uint32_t lightCount,
     const DirectionalLight* dirLight,
+    std::function<void(VkCommandBuffer, const float[16])> onRenderDebug,
     std::function<void(VkCommandBuffer, VkPipelineLayout)> onRenderViewModel,
     std::function<void()> onRenderUI
 ) noexcept {
@@ -605,6 +783,18 @@ void ForwardRenderer::RenderFrame(
     float view[16], proj[16], viewProj[16];
     cam.ComputeMatrices(view, proj, viewProj);
 
+    // Update persistently mapped Camera UBO (Set 0)
+    if (m_cameraMapped[m_currentFrame]) {
+        CameraUBO ubo{};
+        std::memcpy(ubo.viewProj, viewProj, sizeof(viewProj));
+        std::memcpy(ubo.view, view, sizeof(view));
+        ubo.cameraPos[0] = cam.position.x;
+        ubo.cameraPos[1] = cam.position.y;
+        ubo.cameraPos[2] = cam.position.z;
+        ubo.cameraPos[3] = 1.0f;
+        std::memcpy(m_cameraMapped[m_currentFrame], &ubo, sizeof(CameraUBO));
+    }
+
     // 2. Dispatch Compute Shader: Culls Dynamic Lights into 3D Grid Clusters
     if (m_cullPipeline != VK_NULL_HANDLE) {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_cullPipeline);
@@ -613,7 +803,7 @@ void ForwardRenderer::RenderFrame(
             VK_PIPELINE_BIND_POINT_COMPUTE,
             m_cullPipelineLayout,
             0, 1,
-            &m_descriptorSets[m_currentFrame],
+            &m_lightingDescriptorSets[m_currentFrame],
             0, nullptr
         );
 
@@ -687,13 +877,31 @@ void ForwardRenderer::RenderFrame(
     if (m_graphicsPipeline != VK_NULL_HANDLE) {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_graphicsPipeline);
 
-        // 6. Bind Descriptors & Push Scene Constants
+        // 6. Bind Global Descriptors: Set 0 (Camera) and Set 1 (Lighting)
         vkCmdBindDescriptorSets(
             cmd,
             VK_PIPELINE_BIND_POINT_GRAPHICS,
             m_graphicsPipelineLayout,
             0, 1,
-            &m_descriptorSets[m_currentFrame],
+            &m_cameraDescriptorSets[m_currentFrame],
+            0, nullptr
+        );
+        vkCmdBindDescriptorSets(
+            cmd,
+            VK_PIPELINE_BIND_POINT_GRAPHICS,
+            m_graphicsPipelineLayout,
+            1, 1,
+            &m_lightingDescriptorSets[m_currentFrame],
+            0, nullptr
+        );
+
+        // Bind Material Set 2 for testArena (fallback 1x1 white texture)
+        vkCmdBindDescriptorSets(
+            cmd,
+            VK_PIPELINE_BIND_POINT_GRAPHICS,
+            m_graphicsPipelineLayout,
+            2, 1,
+            &m_whiteDescriptorSet,
             0, nullptr
         );
 
@@ -756,6 +964,11 @@ void ForwardRenderer::RenderFrame(
 
         // 7. Draw Test Arena Geometry
         testArena.Draw(cmd);
+
+        // 7a. Draw 3D Immediate-Mode Debug Lines (Hitboxes, Collision Wireframes, Traces)
+        if (onRenderDebug) {
+            onRenderDebug(cmd, viewProj);
+        }
     }
 
     // 7b. Draw First-Person ViewModel (In-pass depth clear & isolated FOV)

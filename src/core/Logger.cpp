@@ -17,6 +17,14 @@ std::mutex    g_sinkMutex{};
 std::ofstream g_fileStream{};
 bool          g_initialized{false};
 
+// Extra registered log sinks (e.g., in-game console overlay)
+struct ExtraSink {
+    size_t          cookie{0}; // 0 = empty slot
+    core::LogSinkFn fn;
+};
+std::array<ExtraSink, core::Logger::MAX_EXTRA_SINKS> g_extraSinks{};
+size_t g_nextCookie{1};
+
 // Formats timestamp as "[HH:MM:SS.mmm]"
 std::string GetTimestampString() {
     using namespace std::chrono;
@@ -116,7 +124,7 @@ void Logger::WriteLog(LogLevel level, LogCategory category, std::string_view mes
     const std::string timestamp = GetTimestampString();
     const std::string line = std::format("{} {} {} {}\n", timestamp, ToString(level), ToString(category), message);
 
-    // 2. Serialize write to stdout/stderr and log file under mutex
+    // 2. Serialize write to stdout/stderr, log file, and extra sinks under mutex
     {
         std::lock_guard<std::mutex> lock(g_sinkMutex);
 
@@ -127,6 +135,13 @@ void Logger::WriteLog(LogLevel level, LogCategory category, std::string_view mes
             g_fileStream.write(line.data(), static_cast<std::streamsize>(line.size()));
         }
 
+        // Dispatch to registered extra sinks (e.g. in-game console overlay)
+        for (const auto& s : g_extraSinks) {
+            if (s.cookie != 0 && s.fn) {
+                s.fn(level, category, line);
+            }
+        }
+
         // Fatal logs flush all sinks immediately before returning
         if (level == LogLevel::Fatal) {
             std::fflush(stderr);
@@ -134,6 +149,31 @@ void Logger::WriteLog(LogLevel level, LogCategory category, std::string_view mes
             if (g_fileStream.is_open()) {
                 g_fileStream.flush();
             }
+        }
+    }
+}
+
+size_t Logger::RegisterLogSink(LogSinkFn fn) noexcept {
+    if (!fn) return 0;
+    std::lock_guard<std::mutex> lock(g_sinkMutex);
+    for (auto& s : g_extraSinks) {
+        if (s.cookie == 0) {
+            s.cookie = g_nextCookie++;
+            s.fn = std::move(fn);
+            return s.cookie;
+        }
+    }
+    return 0; // no free slot
+}
+
+void Logger::UnregisterLogSink(size_t cookie) noexcept {
+    if (cookie == 0) return;
+    std::lock_guard<std::mutex> lock(g_sinkMutex);
+    for (auto& s : g_extraSinks) {
+        if (s.cookie == cookie) {
+            s.cookie = 0;
+            s.fn = {};
+            return;
         }
     }
 }

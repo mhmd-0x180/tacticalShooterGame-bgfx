@@ -5,6 +5,7 @@
 #include <string_view>
 #include <format>
 #include <atomic>
+#include <functional>
 
 namespace core {
 
@@ -30,7 +31,8 @@ enum class LogCategory : uint8_t {
     Render,
     Resource,
     Sim,
-    Entity
+    Entity,
+    Console
 };
 
 // Short display string converters with fixed-width brackets for column alignment
@@ -48,20 +50,25 @@ enum class LogCategory : uint8_t {
 
 [[nodiscard]] constexpr std::string_view ToString(LogCategory category) noexcept {
     switch (category) {
-        case LogCategory::General:  return "[GEN]";
-        case LogCategory::Net:      return "[NET]";
+        case LogCategory::General:  return "[GEN ]";
+        case LogCategory::Net:      return "[NET ]";
         case LogCategory::Physics:  return "[PHYS]";
         case LogCategory::Render:   return "[RNDR]";
-        case LogCategory::Resource: return "[RES]";
-        case LogCategory::Sim:      return "[SIM]";
-        case LogCategory::Entity:   return "[ENT]";
+        case LogCategory::Resource: return "[RES ]";
+        case LogCategory::Sim:      return "[SIM ]";
+        case LogCategory::Entity:   return "[ENT ]";
+        case LogCategory::Console:  return "[CVAR]";
     }
-    return "[GEN]";
+    return "[GEN ]";
 }
 
 // -----------------------------------------------------------------------------
 // 3. Logger Core Interface
 // -----------------------------------------------------------------------------
+/// Callback type invoked on every emitted log line (already formatted, with trailing newline).
+/// Must be non-null when registered. Called under the internal sink mutex — keep it fast.
+using LogSinkFn = std::function<void(LogLevel, LogCategory, std::string_view)>;
+
 class Logger {
 public:
     /// Initializes logging system, creates logs/ directory, and opens timestamped file.
@@ -94,6 +101,19 @@ public:
             WriteLog(level, category, msg);
         }
     }
+
+    // -------------------------------------------------------------------------
+    // Log-sink registration (at most MAX_EXTRA_SINKS simultaneous callbacks)
+    // Use a cookie returned by RegisterLogSink to unregister later.
+    // -------------------------------------------------------------------------
+    static constexpr size_t MAX_EXTRA_SINKS = 4;
+
+    /// Register a callback invoked synchronously on every WriteLog call.
+    /// Returns an opaque cookie (>= 1) to pass to UnregisterLogSink, or 0 on failure.
+    static size_t RegisterLogSink(LogSinkFn fn) noexcept;
+
+    /// Unregister the sink with the given cookie (obtained from RegisterLogSink).
+    static void UnregisterLogSink(size_t cookie) noexcept;
 
 private:
     static inline std::atomic<uint8_t> s_minLevel{ static_cast<uint8_t>(LogLevel::Info) };

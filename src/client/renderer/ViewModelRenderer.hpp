@@ -74,8 +74,12 @@ public:
     /// Sets the weapon mesh geometry directly via raw pointer (zero abstract handle wrappers).
     void SetMesh(const MeshBuffer* mesh) noexcept { m_mesh = mesh; }
 
+    /// Sets the material descriptor set (Set 2) for texturing the weapon.
+    void SetMaterialDescriptorSet(VkDescriptorSet materialSet) noexcept { m_materialDescriptorSet = materialSet; }
+
     /// Returns the currently bound weapon mesh.
     [[nodiscard]] const MeshBuffer* GetMesh() const noexcept { return m_mesh; }
+    [[nodiscard]] VkDescriptorSet GetMaterialDescriptorSet() const noexcept { return m_materialDescriptorSet; }
 
     /// Clears only the depth attachment within the existing subpass to prevent world geometry clipping.
     void PrepareDepth(VkCommandBuffer cmd, uint32_t width, uint32_t height) noexcept;
@@ -106,8 +110,12 @@ public:
     [[nodiscard]] ViewModelConfig& GetConfig() noexcept { return m_config; }
     [[nodiscard]] const ViewModelConfig& GetConfig() const noexcept { return m_config; }
 
+    /// Applies an instantaneous procedural recoil impulse (positional/angular) to the viewmodel.
+    void ApplyRecoilKick(const simulation::Vec3& impulse) noexcept;
+
     [[nodiscard]] simulation::Vec2 GetCurrentSway() const noexcept { return m_sway; }
     [[nodiscard]] simulation::Vec2 GetCurrentBob() const noexcept { return m_bob; }
+    [[nodiscard]] simulation::Vec3 GetCurrentRecoilKick() const noexcept { return m_recoilKick; }
 
 private:
     VkShaderModule CreateShaderModule(const uint32_t* code, size_t sizeBytes) noexcept;
@@ -115,10 +123,12 @@ private:
     VkDevice          m_device{VK_NULL_HANDLE};
     VkPipeline        m_pipeline{VK_NULL_HANDLE};
     const MeshBuffer* m_mesh{nullptr};
+    VkDescriptorSet   m_materialDescriptorSet{VK_NULL_HANDLE};
 
     ViewModelConfig   m_config{};
     simulation::Vec2  m_sway{0.0f, 0.0f};
     simulation::Vec2  m_bob{0.0f, 0.0f};
+    simulation::Vec3  m_recoilKick{0.0f, 0.0f, 0.0f};
     float             m_bobTimer{0.0f};
     float             m_walkWeight{0.0f};
 };

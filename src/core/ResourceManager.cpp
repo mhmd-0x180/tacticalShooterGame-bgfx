@@ -1,6 +1,7 @@
 #include "core/ResourceManager.hpp"
 #include "core/GltfImporter.hpp"
 #include "core/Logger.hpp"
+#include "client/renderer/VulkanTextureUpload.hpp"
 
 #include <iostream>
 #include <fstream>
@@ -330,14 +331,22 @@ void ResourceManager::Init(
     VmaAllocator allocator,
     VkQueue transferQueue,
     VkCommandPool pool,
-    const std::string& assetsRootPath
+    const std::string& assetsRootPath,
+    VkDescriptorPool descriptorPool,
+    VkDescriptorSetLayout materialSetLayout,
+    VkSampler materialSampler,
+    VkDescriptorSet defaultWhiteSet
 ) noexcept {
     Shutdown();
 
-    m_device        = device;
-    m_allocator     = allocator;
-    m_transferQueue = transferQueue;
-    m_commandPool   = pool;
+    m_device            = device;
+    m_allocator         = allocator;
+    m_transferQueue     = transferQueue;
+    m_commandPool       = pool;
+    m_descriptorPool    = descriptorPool;
+    m_materialSetLayout = materialSetLayout;
+    m_materialSampler   = materialSampler;
+    m_defaultWhiteSet   = defaultWhiteSet;
 
     m_assetsRootPath = assetsRootPath;
     if (!m_assetsRootPath.empty() && m_assetsRootPath.back() != '/' && m_assetsRootPath.back() != '\\') {
@@ -410,10 +419,14 @@ void ResourceManager::Shutdown() noexcept {
         m_completedLoadsQueue.clear();
     }
 
-    m_device        = VK_NULL_HANDLE;
-    m_allocator     = VK_NULL_HANDLE;
-    m_transferQueue = VK_NULL_HANDLE;
-    m_commandPool   = VK_NULL_HANDLE;
+    m_device            = VK_NULL_HANDLE;
+    m_allocator         = VK_NULL_HANDLE;
+    m_transferQueue     = VK_NULL_HANDLE;
+    m_commandPool       = VK_NULL_HANDLE;
+    m_descriptorPool    = VK_NULL_HANDLE;
+    m_materialSetLayout = VK_NULL_HANDLE;
+    m_materialSampler   = VK_NULL_HANDLE;
+    m_defaultWhiteSet   = VK_NULL_HANDLE;
     m_assetsRootPath.clear();
     m_isShuttingDown.store(false, std::memory_order_release);
 }
@@ -588,6 +601,9 @@ ResourceHandle ResourceManager::LoadMesh(std::string_view path) {
                     imported.vertices.data(),
                     imported.vertices.size() * sizeof(client::renderer::Vertex)
                 );
+                payload->textureWidth       = imported.textureWidth;
+                payload->textureHeight      = imported.textureHeight;
+                payload->texturePixels      = std::move(imported.texturePixels);
             }
         } else {
             payload->success = LoadMeshFromFile(fullPath, payload->vertices, payload->indices);
@@ -647,6 +663,29 @@ ResourceHandle ResourceManager::GetMeshDiffuseTexture(ResourceHandle meshHandle)
     return slot.meshData->diffuseTexture;
 }
 
+VkDescriptorSet ResourceManager::GetMeshMaterialDescriptorSet(ResourceHandle meshHandle) const noexcept {
+    std::lock_guard<std::mutex> lock(m_resourceMutex);
+    if (!IsHandleValid(meshHandle)) return m_defaultWhiteSet;
+
+    const auto& slot = m_slots[meshHandle.id - 1];
+    if (slot.type != ResourceType::Mesh || !slot.meshData) {
+        return m_defaultWhiteSet;
+    }
+
+    if (slot.meshData->descriptorSet != VK_NULL_HANDLE) {
+        return slot.meshData->descriptorSet;
+    }
+
+    if (slot.meshData->diffuseTexture.IsValid() && IsHandleValid(slot.meshData->diffuseTexture)) {
+        const auto& texSlot = m_slots[slot.meshData->diffuseTexture.id - 1];
+        if (texSlot.textureData && texSlot.textureData->descriptorSet != VK_NULL_HANDLE) {
+            return texSlot.textureData->descriptorSet;
+        }
+    }
+
+    return m_defaultWhiteSet;
+}
+
 void ResourceManager::ReleaseLocked(ResourceHandle handle) noexcept {
     if (!IsHandleValid(handle)) return;
 
@@ -691,155 +730,34 @@ bool ResourceManager::UploadTextureToGpu(const CpuTextureData& cpuData, Texture&
         return false;
     }
 
-    const VkDeviceSize imageSize = static_cast<VkDeviceSize>(cpuData.pixelData.size());
-
-    // 1. Host-visible Staging Buffer
-    VkBufferCreateInfo stagingBufInfo{};
-    stagingBufInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-    stagingBufInfo.size  = imageSize;
-    stagingBufInfo.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-
-    VmaAllocationCreateInfo stagingAllocInfo{};
-    stagingAllocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
-    stagingAllocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
-
-    VkBuffer stagingBuffer = VK_NULL_HANDLE;
-    VmaAllocation stagingAlloc = VK_NULL_HANDLE;
-    VmaAllocationInfo stagingResult{};
-
-    if (vmaCreateBuffer(m_allocator, &stagingBufInfo, &stagingAllocInfo, &stagingBuffer, &stagingAlloc, &stagingResult) != VK_SUCCESS || !stagingResult.pMappedData) {
-        LOG_ERROR(::core::LogCategory::Resource, "Failed to allocate/map staging buffer for texture: {}", cpuData.path);
-        return false;
-    }
-
-    std::memcpy(stagingResult.pMappedData, cpuData.pixelData.data(), static_cast<size_t>(imageSize));
-    vmaFlushAllocation(m_allocator, stagingAlloc, 0, imageSize);
-
-    // 2. Allocate Device-Local Texture Image
-    VkImageCreateInfo imgInfo{};
-    imgInfo.sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    imgInfo.imageType     = VK_IMAGE_TYPE_2D;
-    imgInfo.format        = cpuData.format;
-    imgInfo.extent.width  = cpuData.width;
-    imgInfo.extent.height = cpuData.height;
-    imgInfo.extent.depth  = 1;
-    imgInfo.mipLevels     = 1;
-    imgInfo.arrayLayers   = 1;
-    imgInfo.samples       = VK_SAMPLE_COUNT_1_BIT;
-    imgInfo.tiling        = VK_IMAGE_TILING_OPTIMAL;
-    imgInfo.usage         = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-    imgInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-
-    VmaAllocationCreateInfo devAllocInfo{};
-    devAllocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-
-    if (vmaCreateImage(m_allocator, &imgInfo, &devAllocInfo, &outTexture.image, &outTexture.allocation, nullptr) != VK_SUCCESS) {
-        LOG_ERROR(::core::LogCategory::Resource, "Failed to allocate device-local image: {}", cpuData.path);
-        vmaDestroyBuffer(m_allocator, stagingBuffer, stagingAlloc);
-        return false;
-    }
-
-    // 3. One-Time Transfer Command Execution
-    VkCommandBufferAllocateInfo cmdAlloc{};
-    cmdAlloc.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    cmdAlloc.commandPool        = m_commandPool;
-    cmdAlloc.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    cmdAlloc.commandBufferCount = 1;
-
-    VkCommandBuffer xferCmd = VK_NULL_HANDLE;
-    if (vkAllocateCommandBuffers(m_device, &cmdAlloc, &xferCmd) != VK_SUCCESS) {
-        vmaDestroyImage(m_allocator, outTexture.image, outTexture.allocation);
-        vmaDestroyBuffer(m_allocator, stagingBuffer, stagingAlloc);
-        return false;
-    }
-
-    VkCommandBufferBeginInfo beginInfo{};
-    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(xferCmd, &beginInfo);
-
-    // Undefined -> Transfer Dst
-    VkImageMemoryBarrier barrier{};
-    barrier.sType                           = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    barrier.oldLayout                       = VK_IMAGE_LAYOUT_UNDEFINED;
-    barrier.newLayout                       = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    barrier.srcAccessMask                   = 0;
-    barrier.dstAccessMask                   = VK_ACCESS_TRANSFER_WRITE_BIT;
-    barrier.image                           = outTexture.image;
-    barrier.subresourceRange.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
-    barrier.subresourceRange.baseMipLevel   = 0;
-    barrier.subresourceRange.levelCount     = 1;
-    barrier.subresourceRange.baseArrayLayer = 0;
-    barrier.subresourceRange.layerCount     = 1;
-
-    vkCmdPipelineBarrier(xferCmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                         0, 0, nullptr, 0, nullptr, 1, &barrier);
-
-    VkBufferImageCopy copyRegion{};
-    copyRegion.bufferOffset                    = 0;
-    copyRegion.imageSubresource.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
-    copyRegion.imageSubresource.layerCount     = 1;
-    copyRegion.imageExtent                     = { cpuData.width, cpuData.height, 1 };
-
-    vkCmdCopyBufferToImage(xferCmd, stagingBuffer, outTexture.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copyRegion);
-
-    // Transfer Dst -> Shader Read Optimal
-    barrier.oldLayout     = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    barrier.newLayout     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-
-    vkCmdPipelineBarrier(xferCmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                         0, 0, nullptr, 0, nullptr, 1, &barrier);
-
-    vkEndCommandBuffer(xferCmd);
-
-    VkFenceCreateInfo fenceInfo{};
-    fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-
-    VkFence fence = VK_NULL_HANDLE;
-    if (vkCreateFence(m_device, &fenceInfo, nullptr, &fence) != VK_SUCCESS) {
-        vkFreeCommandBuffers(m_device, m_commandPool, 1, &xferCmd);
-        vmaDestroyImage(m_allocator, outTexture.image, outTexture.allocation);
-        vmaDestroyBuffer(m_allocator, stagingBuffer, stagingAlloc);
-        return false;
-    }
-
-    VkSubmitInfo submitInfo{};
-    submitInfo.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    submitInfo.commandBufferCount = 1;
-    submitInfo.pCommandBuffers    = &xferCmd;
-
-    vkQueueSubmit(m_transferQueue, 1, &submitInfo, fence);
-    vkWaitForFences(m_device, 1, &fence, VK_TRUE, UINT64_MAX);
-
-    vkDestroyFence(m_device, fence, nullptr);
-    vkFreeCommandBuffers(m_device, m_commandPool, 1, &xferCmd);
-    vmaDestroyBuffer(m_allocator, stagingBuffer, stagingAlloc);
-
-    // 4. Create Image View
-    VkImageViewCreateInfo viewInfo{};
-    viewInfo.sType                           = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    viewInfo.image                           = outTexture.image;
-    viewInfo.viewType                        = VK_IMAGE_VIEW_TYPE_2D;
-    viewInfo.format                          = cpuData.format;
-    viewInfo.subresourceRange.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
-    viewInfo.subresourceRange.baseMipLevel   = 0;
-    viewInfo.subresourceRange.levelCount     = 1;
-    viewInfo.subresourceRange.baseArrayLayer = 0;
-    viewInfo.subresourceRange.layerCount     = 1;
-
-    if (vkCreateImageView(m_device, &viewInfo, nullptr, &outTexture.imageView) != VK_SUCCESS) {
-        LOG_ERROR(::core::LogCategory::Resource, "Failed to create ImageView: {}", cpuData.path);
-        vmaDestroyImage(m_allocator, outTexture.image, outTexture.allocation);
-        outTexture.image = VK_NULL_HANDLE;
-        outTexture.allocation = VK_NULL_HANDLE;
+    if (!client::renderer::UploadTextureRGBA8(
+            m_device,
+            m_allocator,
+            m_commandPool,
+            m_transferQueue,
+            cpuData.pixelData.data(),
+            cpuData.width,
+            cpuData.height,
+            outTexture.image,
+            outTexture.allocation,
+            outTexture.imageView)) {
+        LOG_ERROR(::core::LogCategory::Resource, "Failed to upload texture: {}", cpuData.path);
         return false;
     }
 
     outTexture.width  = cpuData.width;
     outTexture.height = cpuData.height;
     outTexture.format = cpuData.format;
+
+    if (m_descriptorPool != VK_NULL_HANDLE && m_materialSetLayout != VK_NULL_HANDLE && m_materialSampler != VK_NULL_HANDLE) {
+        outTexture.descriptorSet = client::renderer::CreateMaterialDescriptorSet(
+            m_device,
+            m_descriptorPool,
+            m_materialSetLayout,
+            outTexture.imageView,
+            m_materialSampler
+        );
+    }
 
     return true;
 }
@@ -904,6 +822,57 @@ void ResourceManager::ProcessCompletedLoads() noexcept {
                 if (UploadMeshToGpu(*item.meshPayload, *mesh)) {
                     if (!item.meshPayload->diffuseTexturePath.empty()) {
                         mesh->diffuseTexture = LoadTextureLocked(item.meshPayload->diffuseTexturePath);
+                    }
+
+                    if (!item.meshPayload->texturePixels.empty() &&
+                        m_descriptorPool != VK_NULL_HANDLE &&
+                        m_materialSetLayout != VK_NULL_HANDLE &&
+                        m_materialSampler != VK_NULL_HANDLE) {
+
+                        VkImage img = VK_NULL_HANDLE;
+                        VmaAllocation alloc = VK_NULL_HANDLE;
+                        VkImageView view = VK_NULL_HANDLE;
+
+                        if (client::renderer::UploadTextureRGBA8(
+                                m_device,
+                                m_allocator,
+                                m_commandPool,
+                                m_transferQueue,
+                                item.meshPayload->texturePixels.data(),
+                                item.meshPayload->textureWidth,
+                                item.meshPayload->textureHeight,
+                                img,
+                                alloc,
+                                view)) {
+
+                            const ResourceHandle texHandle = AllocateSlot(ResourceType::Texture, item.meshPayload->path + "#embedded");
+                            auto tex = std::make_unique<Texture>();
+                            tex->image = img;
+                            tex->allocation = alloc;
+                            tex->imageView = view;
+                            tex->width = item.meshPayload->textureWidth;
+                            tex->height = item.meshPayload->textureHeight;
+                            tex->format = VK_FORMAT_R8G8B8A8_UNORM;
+                            tex->descriptorSet = client::renderer::CreateMaterialDescriptorSet(
+                                m_device,
+                                m_descriptorPool,
+                                m_materialSetLayout,
+                                view,
+                                m_materialSampler
+                            );
+
+                            mesh->descriptorSet = tex->descriptorSet;
+
+                            auto& texSlot = m_slots[texHandle.id - 1];
+                            texSlot.textureData = std::move(tex);
+                            texSlot.state       = ResourceState::Loaded;
+                            texSlot.refCount    = 1;
+                            mesh->diffuseTexture = texHandle;
+                        }
+                    }
+
+                    if (mesh->descriptorSet == VK_NULL_HANDLE) {
+                        mesh->descriptorSet = m_defaultWhiteSet;
                     }
 
                     LOG_INFO(

@@ -132,6 +132,7 @@ ViewModelRenderer::ViewModelRenderer(ViewModelRenderer&& other) noexcept
     , m_config(other.m_config)
     , m_sway(other.m_sway)
     , m_bob(other.m_bob)
+    , m_recoilKick(other.m_recoilKick)
     , m_bobTimer(other.m_bobTimer)
     , m_walkWeight(other.m_walkWeight)
 {
@@ -149,6 +150,7 @@ ViewModelRenderer& ViewModelRenderer::operator=(ViewModelRenderer&& other) noexc
         m_config     = other.m_config;
         m_sway       = other.m_sway;
         m_bob        = other.m_bob;
+        m_recoilKick = other.m_recoilKick;
         m_bobTimer   = other.m_bobTimer;
         m_walkWeight = other.m_walkWeight;
 
@@ -375,6 +377,16 @@ void ViewModelRenderer::Update(float mouseDeltaX, float mouseDeltaY, float moveS
     // Direct, jitter-free evaluation scaled smoothly by walking weight
     m_bob.x = std::cos(m_bobTimer * 0.5f) * (m_config.bobAmp * 0.65f * m_walkWeight);
     m_bob.y = std::sin(m_bobTimer)        * (m_config.bobAmp * m_walkWeight);
+
+    // 3. Smooth exponential decay for procedural recoil kick
+    const float kickDecay = 1.0f - std::exp(-24.0f * dt);
+    m_recoilKick.x = std::lerp(m_recoilKick.x, 0.0f, kickDecay);
+    m_recoilKick.y = std::lerp(m_recoilKick.y, 0.0f, kickDecay);
+    m_recoilKick.z = std::lerp(m_recoilKick.z, 0.0f, kickDecay);
+}
+
+void ViewModelRenderer::ApplyRecoilKick(const simulation::Vec3& impulse) noexcept {
+    m_recoilKick += impulse;
 }
 
 void ViewModelRenderer::Render(
@@ -414,13 +426,16 @@ void ViewModelRenderer::Render(
     float trans[16];
     ComputeTranslation(m_config.restOffset.x, m_config.restOffset.y, m_config.restOffset.z, trans);
 
-    // 3. Sway + Bobbing Translation
+    // 3. Sway + Bobbing + Recoil Kick Translation
     float sway[16];
-    ComputeTranslation(m_sway.x + m_bob.x, m_sway.y + m_bob.y, 0.0f, sway);
+    ComputeTranslation(m_sway.x + m_bob.x + m_recoilKick.x,
+                       m_sway.y + m_bob.y + m_recoilKick.y,
+                       m_recoilKick.z,
+                       sway);
 
-    // 4. Angular Rotation: Base Valorant Stance + Subtle Dynamic Mouse Inertia Sway
-    const float totalPitchDeg = m_config.baseRotation.x + (m_sway.y * 3.0f);
-    const float totalYawDeg   = m_config.baseRotation.y + (m_sway.x * 3.0f);
+    // 4. Angular Rotation: Base Valorant Stance + Subtle Dynamic Mouse Inertia Sway + Recoil Pitch Kick
+    const float totalPitchDeg = m_config.baseRotation.x + (m_sway.y * 3.0f) + (m_recoilKick.y * 40.0f);
+    const float totalYawDeg   = m_config.baseRotation.y + (m_sway.x * 3.0f) + (m_recoilKick.x * 40.0f);
     const float totalRollDeg  = m_config.baseRotation.z - (m_sway.x * 4.0f);
     float rot[16];
     ComputeRotation(totalPitchDeg, totalYawDeg, totalRollDeg, rot);
@@ -474,6 +489,18 @@ void ViewModelRenderer::Render(
         sizeof(ViewModelPushConstants),
         &pc
     );
+
+    // Bind Set 2 (Material Albedo Map)
+    if (m_materialDescriptorSet != VK_NULL_HANDLE) {
+        vkCmdBindDescriptorSets(
+            cmd,
+            VK_PIPELINE_BIND_POINT_GRAPHICS,
+            layout,
+            2, 1,
+            &m_materialDescriptorSet,
+            0, nullptr
+        );
+    }
 
     mesh->Draw(cmd);
 }

@@ -23,15 +23,7 @@ enum class HitboxBone : uint8_t {
 // -----------------------------------------------------------------------------
 // Oriented Bounding Box (OBB) Definition (Standard Layout POD)
 // -----------------------------------------------------------------------------
-struct OBB {
-    simulation::Vec3 center{0.0f, 0.0f, 0.0f};
-    simulation::Vec3 extents{0.0f, 0.0f, 0.0f}; // Half-dimensions along local axes
-    simulation::Vec3 axes[3]{                   // 3 orthonormal basis axes
-        {1.0f, 0.0f, 0.0f},
-        {0.0f, 1.0f, 0.0f},
-        {0.0f, 0.0f, 1.0f}
-    };
-};
+using OBB = simulation::OBB;
 
 struct HitboxSet {
     std::array<OBB, static_cast<size_t>(HitboxBone::Count)> bones{};

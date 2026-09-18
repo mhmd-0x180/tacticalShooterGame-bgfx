@@ -1,0 +1,23 @@
+<rml>
+<head>
+    <title>Developer Console</title>
+    <link type="text/rcss" href="console.rcss"/>
+</head>
+<body>
+    <div id="console-panel">
+
+        <!-- Thin title bar -->
+        <div id="console-titlebar">DEVELOPER CONSOLE</div>
+
+        <!-- Scrollable log / output region -->
+        <div id="console-output"></div>
+
+        <!-- Single-line command input row -->
+        <div id="console-input-row">
+            <span id="console-prompt">&gt;</span>
+            <input id="console-input" type="text" autofocus="autofocus" value=""/>
+        </div>
+
+    </div>
+</body>
+</rml>

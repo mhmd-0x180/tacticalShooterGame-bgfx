@@ -1,142 +1,319 @@
 #include "WeaponSystem.hpp"
+#include "core/ConsoleVariables.hpp"
 #include <cmath>
 #include <algorithm>
 
 namespace simulation {
 
 // -----------------------------------------------------------------------------
-// Pre-Calculated 30-Round Rifle Spray Table (Deterministic Pitch/Yaw Offsets)
-// Pattern: Vertical rise (1-7), right swing (8-14), left swing (15-22), settle (23-30)
+// System A: Hand-Authored Recoil Spray Patterns
+// Total cumulative pitch calibrated to ~6-9 degrees, with natural rise, lateral sway, and settle.
 // -----------------------------------------------------------------------------
-const std::array<RecoilShot, MAX_SPRAY_ROUNDS> G_RIFLE_SPRAY_PATTERN = {{
-    { 0.60f,  0.00f }, // Shot 1
-    { 1.10f, -0.05f }, // Shot 2
-    { 1.50f, -0.10f }, // Shot 3
-    { 1.80f, -0.15f }, // Shot 4
-    { 2.00f,  0.05f }, // Shot 5
-    { 2.20f,  0.30f }, // Shot 6
-    { 2.10f,  0.65f }, // Shot 7
-    { 1.80f,  1.10f }, // Shot 8
-    { 1.30f,  1.50f }, // Shot 9
-    { 0.80f,  1.90f }, // Shot 10
-    { 0.40f,  2.20f }, // Shot 11
-    { 0.15f,  2.30f }, // Shot 12
-    {-0.10f,  2.10f }, // Shot 13
-    {-0.05f,  1.60f }, // Shot 14
-    { 0.15f,  0.90f }, // Shot 15
-    { 0.10f, -0.10f }, // Shot 16
-    { 0.20f, -1.20f }, // Shot 17
-    { 0.10f, -2.10f }, // Shot 18
-    {-0.10f, -2.60f }, // Shot 19
-    { 0.00f, -2.70f }, // Shot 20
-    { 0.20f, -2.30f }, // Shot 21
-    { 0.10f, -1.60f }, // Shot 22
-    {-0.05f, -0.70f }, // Shot 23
-    { 0.10f,  0.30f }, // Shot 24
-    { 0.20f,  1.30f }, // Shot 25
-    { 0.05f,  1.90f }, // Shot 26
-    {-0.10f,  2.00f }, // Shot 27
-    { 0.05f,  1.50f }, // Shot 28
-    { 0.00f,  0.70f }, // Shot 29
-    { 0.05f,  0.00f }  // Shot 30
+
+// Tactical Assault Rifle: 25-round pattern
+// Vertical climb (shots 1-6), right drift (shots 7-12), left sway (shots 13-19), settle/re-center (shots 20-25)
+const std::array<RecoilShot, RIFLE_RECOIL_COUNT> G_RIFLE_RECOIL_TABLE = {{
+    { 0.70f,  0.00f }, // Shot 1: initial punch up
+    { 0.95f, -0.05f }, // Shot 2: vertical rise
+    { 1.10f, -0.08f }, // Shot 3: strong rise
+    { 1.05f,  0.05f }, // Shot 4: peak climb
+    { 0.85f,  0.15f }, // Shot 5: transitioning to right pull
+    { 0.65f,  0.30f }, // Shot 6
+    { 0.45f,  0.50f }, // Shot 7: right swing starts
+    { 0.30f,  0.70f }, // Shot 8
+    { 0.20f,  0.75f }, // Shot 9
+    { 0.10f,  0.60f }, // Shot 10
+    { 0.05f,  0.40f }, // Shot 11
+    {-0.05f,  0.15f }, // Shot 12: right peak reversing
+    {-0.10f, -0.25f }, // Shot 13: left swing
+    {-0.05f, -0.55f }, // Shot 14
+    { 0.05f, -0.75f }, // Shot 15: left apex
+    { 0.10f, -0.70f }, // Shot 16
+    { 0.15f, -0.50f }, // Shot 17
+    { 0.05f, -0.25f }, // Shot 18
+    {-0.05f,  0.00f }, // Shot 19: crossing center
+    { 0.00f,  0.25f }, // Shot 20: gentle right settle
+    { 0.05f,  0.35f }, // Shot 21
+    { 0.00f,  0.25f }, // Shot 22
+    {-0.05f,  0.10f }, // Shot 23
+    { 0.00f, -0.05f }, // Shot 24
+    { 0.00f,  0.00f }  // Shot 25: settled
 }};
 
-float ComputeInaccuracy(
-    const WeaponConfig& config,
-    float horizontalSpeed,
-    bool onGround,
-    uint32_t shotsFired
-) noexcept {
-    // 1. Base pinpoint spread
-    float totalSpread = config.baseSpread;
+// Phantom Carbine: 20-round pattern
+// Rapid initial climb, sharp right whip, counter-left stabilization
+const std::array<RecoilShot, MARKSMAN_RECOIL_COUNT> G_MARKSMAN_RECOIL_TABLE = {{
+    { 0.60f,  0.00f }, // Shot 1
+    { 0.80f,  0.05f }, // Shot 2
+    { 0.95f,  0.10f }, // Shot 3
+    { 0.90f,  0.18f }, // Shot 4
+    { 0.75f,  0.32f }, // Shot 5
+    { 0.55f,  0.48f }, // Shot 6
+    { 0.35f,  0.62f }, // Shot 7
+    { 0.20f,  0.65f }, // Shot 8
+    { 0.10f,  0.50f }, // Shot 9
+    {-0.05f,  0.20f }, // Shot 10
+    {-0.15f, -0.20f }, // Shot 11: quick left transition
+    {-0.10f, -0.50f }, // Shot 12
+    { 0.00f, -0.65f }, // Shot 13
+    { 0.10f, -0.60f }, // Shot 14
+    { 0.05f, -0.40f }, // Shot 15
+    {-0.05f, -0.15f }, // Shot 16
+    { 0.00f,  0.10f }, // Shot 17
+    { 0.05f,  0.20f }, // Shot 18
+    { 0.00f,  0.15f }, // Shot 19
+    { 0.00f,  0.00f }  // Shot 20: steady
+}};
 
-    // 2. Velocity-based deadzone check:
-    // If horizontal speed <= deadzoneSpeed (75 units/s, ~33% max speed), movement spread penalty is ZERO.
-    if (horizontalSpeed > config.deadzoneSpeed) {
-        const float excessSpeed = horizontalSpeed - config.deadzoneSpeed;
-        const float speedRange  = config.maxSpeed - config.deadzoneSpeed;
-        const float speedRatio  = std::clamp(excessSpeed / speedRange, 0.0f, 1.0f);
+namespace {
 
-        // Non-linear quadratic spread scaling above 33% speed
-        totalSpread += config.moveSpreadMax * (speedRatio * speedRatio);
-    }
-
-    // 3. Airborne inaccuracy penalty
-    if (!onGround) {
-        totalSpread += config.airSpread;
-    }
-
-    // 4. Consecutive spray compounding spread
-    totalSpread += static_cast<float>(shotsFired) * config.fireSpreadPerShot;
-
-    return totalSpread;
+// -----------------------------------------------------------------------------
+// Independent deterministic pseudo-random hash functions for uniform-disc sampling
+// -----------------------------------------------------------------------------
+// hash1: MurmurHash3 32-bit finalizer / mixing constants
+constexpr float Hash1(uint32_t fireTick, uint32_t shotsFired) noexcept {
+    uint32_t h = fireTick * 0x85ebca6bu ^ shotsFired * 0xc2b2ae35u;
+    h ^= h >> 16;
+    h *= 0x85ebca6bu;
+    h ^= h >> 13;
+    h *= 0xc2b2ae35u;
+    h ^= h >> 16;
+    return static_cast<float>(h & 0x00FFFFFFu) / 16777216.0f; // [0, 1)
 }
 
-bool StepWeapon(
-    const WeaponConfig& config,
-    WeaponState& state,
-    PlayerStateHot& player,
-    bool attackPressed,
+// hash2: PCG-XSH-RR mixing constants with independent multipliers
+constexpr float Hash2(uint32_t fireTick, uint32_t shotsFired) noexcept {
+    uint32_t h = fireTick * 0x74779645u + shotsFired * 0x28913365u + 0x9e3779b9u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22u) ^ h;
+    return static_cast<float>(h & 0x00FFFFFFu) / 16777216.0f; // [0, 1)
+}
+
+constexpr float DEG2RAD = 3.14159265358979323846f / 180.0f;
+constexpr float TWO_PI  = 6.28318530717958647692f;
+
+} // anonymous namespace
+
+// -----------------------------------------------------------------------------
+// 6. Recoil Recovery
+// -----------------------------------------------------------------------------
+void ApplyRecoilRecovery(
+    simulation::PlayerStateHot& player,
+    const WeaponDef& def,
     float dt
 ) noexcept {
-    // Decrement cycle cooldown timer
-    state.cooldown = std::max(0.0f, state.cooldown - dt);
+    if (dt <= 0.0f) return;
+    const float decayAlpha = std::clamp(dt * def.recoilRecoveryRate, 0.0f, 1.0f);
+    player.recoilPitch = std::lerp(player.recoilPitch, 0.0f, decayAlpha);
+    player.recoilYaw   = std::lerp(player.recoilYaw,   0.0f, decayAlpha);
+}
 
-    bool bulletFired = false;
-
-    if (attackPressed && state.clip > 0 && !state.isReloading) {
-        if (state.cooldown <= 0.0f) {
-            // Discharge bullet
-            --state.clip;
-            state.cooldown = config.cycleTime;
-            bulletFired = true;
-
-            // Apply recoil offset from the pre-calculated spray table
-            const uint32_t sprayIdx = std::min(state.shotsFired, static_cast<uint32_t>(MAX_SPRAY_ROUNDS - 1));
-            const RecoilShot& shotDelta = G_RIFLE_SPRAY_PATTERN[sprayIdx];
-
-            state.recoilPitch += shotDelta.pitchOffset;
-            state.recoilYaw   += shotDelta.yawOffset;
-
-            ++state.shotsFired;
-        }
-    } else {
-        // Trigger released: exponential decay returning view angles and recoil to rest
-        if (state.cooldown <= 0.0f) {
-            const float decayFactor = std::exp(-config.recoilRecoveryRate * dt);
-            state.recoilPitch *= decayFactor;
-            state.recoilYaw   *= decayFactor;
-
-            // Snap to zero when resting threshold is crossed
-            if (std::abs(state.recoilPitch) < 0.001f) {
-                state.recoilPitch = 0.0f;
-            }
-            if (std::abs(state.recoilYaw) < 0.001f) {
-                state.recoilYaw = 0.0f;
-            }
-
-            // Burst recovery: shot counter resets as crosshair stabilizes
-            if (state.shotsFired > 0) {
-                const float shotRecovery = (config.recoilRecoveryRate * 2.0f) * dt;
-                if (static_cast<float>(state.shotsFired) <= shotRecovery) {
-                    state.shotsFired = 0;
-                } else {
-                    state.shotsFired -= static_cast<uint32_t>(shotRecovery);
-                }
+// -----------------------------------------------------------------------------
+// 7. Damage Resolution Helper
+// -----------------------------------------------------------------------------
+float ResolveDamage(
+    const WeaponDef& def,
+    float distance,
+    HitZone zone
+) noexcept {
+    const uint32_t count = std::min(def.numDamageBrackets, static_cast<uint32_t>(def.damageBrackets.size()));
+    for (uint32_t i = 0; i < count; ++i) {
+        const auto& bracket = def.damageBrackets[i];
+        if (distance <= bracket.maxRange) {
+            switch (zone) {
+                case HitZone::Head: return bracket.headDamage;
+                case HitZone::Body: return bracket.bodyDamage;
+                case HitZone::Legs: return bracket.legDamage;
             }
         }
     }
+    // Fallback if beyond all brackets: return the last bracket's damage
+    if (count > 0) {
+        const auto& last = def.damageBrackets[count - 1];
+        switch (zone) {
+            case HitZone::Head: return last.headDamage;
+            case HitZone::Body: return last.bodyDamage;
+            case HitZone::Legs: return last.legDamage;
+        }
+    }
+    return 0.0f;
+}
 
-    // Sync recoil state into PlayerStateHot
-    player.recoilPitch = state.recoilPitch;
-    player.recoilYaw   = state.recoilYaw;
+// -----------------------------------------------------------------------------
+// 8. Pure Step Function
+// -----------------------------------------------------------------------------
+FireResult StepWeapon(
+    WeaponState& state,
+    const WeaponDef& def,
+    const simulation::UserCommand& cmd,
+    const simulation::PlayerStateHot& player,
+    uint32_t currentTick
+) noexcept {
+    // a. Dead check: if PlayerFlags::DEAD set, cancel reload, return {}
+    if ((player.flags & simulation::PlayerFlags::DEAD) != 0) {
+        state.isReloading = false;
+        state.shotsFiredThisBurst = 0;
+        return {};
+    }
 
-    // Evaluate and sync current inaccuracy
-    const float horizontalSpeed = player.velocity.Length2D();
-    state.currentSpread = ComputeInaccuracy(config, horizontalSpeed, player.onGround, state.shotsFired);
-    player.inaccuracy = state.currentSpread;
+    // b. Update state.wasAttackHeldLastTick tracking internally:
+    // Read current ATTACK bit, compare against previous value stored, store current for next call
+    const bool currentAttackHeld = (cmd.buttons & simulation::ButtonFlags::ATTACK) != 0;
+    const bool prevAttackHeld    = state.wasAttackHeldLastTick;
+    state.wasAttackHeldLastTick  = currentAttackHeld;
 
-    return bulletFired;
+    // c. Pattern reset: if (currentTick - state.lastFireTick) >= def.patternResetTicks,
+    // set state.shotsFiredThisBurst = 0. This is INDEPENDENT of ammo/reload.
+    if (state.lastFireTick > 0 && (currentTick - state.lastFireTick) >= def.patternResetTicks) {
+        state.shotsFiredThisBurst = 0;
+    }
+
+    // d. Reload handling:
+    // Complete active reload after reloadDurationTicks
+    if (state.isReloading) {
+        if ((currentTick - state.reloadStartTick) >= def.reloadDurationTicks) {
+            const int32_t needed = def.magazineSize - state.currentAmmoInMag;
+            const int32_t transfer = std::min(needed, state.reserveAmmo);
+            state.currentAmmoInMag += transfer;
+            state.reserveAmmo -= transfer;
+            state.isReloading = false;
+        }
+        // Blocks firing while in progress
+        return {};
+    }
+
+    // Start reload if RELOAD button pressed, not currently reloading, reserveAmmo > 0, mag not full
+    const bool reloadPressed = (cmd.buttons & simulation::ButtonFlags::RELOAD) != 0;
+    if (reloadPressed && !state.isReloading && state.reserveAmmo > 0 && state.currentAmmoInMag < def.magazineSize) {
+        state.isReloading = true;
+        state.reloadStartTick = currentTick;
+        return {};
+    }
+
+    // e. Fire rate / ammo / semi-auto rejection:
+    // Reject if ATTACK not pressed
+    if (!currentAttackHeld) {
+        return {};
+    }
+
+    // Reject semi-auto weapons if attack was held last tick (requires release & fresh press)
+    if (!def.isAutomatic && prevAttackHeld) {
+        return {};
+    }
+
+    // Infinite ammo check for rapid testing (toggled via cl_infinite_ammo)
+    const bool infiniteAmmo = core::cl_infinite_ammo.GetBool();
+    if (infiniteAmmo) {
+        if (state.reserveAmmo < 999999) {
+            state.reserveAmmo = 999999;
+        }
+        if (state.currentAmmoInMag <= 0) {
+            state.currentAmmoInMag = def.magazineSize;
+        }
+    }
+
+    // Reject if magazine is empty
+    if (state.currentAmmoInMag <= 0) {
+        // Auto-trigger reload on empty trigger press if reserve ammo is available
+        if (state.reserveAmmo > 0 && !state.isReloading) {
+            state.isReloading = true;
+            state.reloadStartTick = currentTick;
+        }
+        return {};
+    }
+
+    // Reject if fireIntervalTicks hasn't elapsed since last shot
+    if (state.lastFireTick > 0 && (currentTick - state.lastFireTick) < def.fireIntervalTicks) {
+        return {};
+    }
+
+    // f. On successful fire:
+    if (!infiniteAmmo) {
+        state.currentAmmoInMag -= 1;
+    }
+    state.lastFireTick = currentTick;
+    state.shotsFiredThisBurst += 1;
+
+    FireResult result{};
+    result.didFire = true;
+    result.fireTick = currentTick;
+
+    // --- System A: Deterministic Recoil Pattern (Affects Camera / View Angles via caller) ---
+    if (def.recoilTable && def.recoilTableLength > 0) {
+        const uint32_t shotIdx = state.shotsFiredThisBurst - 1;
+        const uint32_t tableIdx = def.recoilTableLoops
+            ? (shotIdx % def.recoilTableLength)
+            : std::min(shotIdx, def.recoilTableLength - 1);
+
+        const RecoilShot& shot = def.recoilTable[tableIdx];
+        result.recoilPitchDelta = shot.pitchOffset;
+        result.recoilYawDelta   = shot.yawOffset;
+    }
+
+    // --- System B: Randomized Spread Cone (Invisible Landing Point, affects ONLY bullet trajectory) ---
+    // 1. Determine player movement state and base half-angle cone in degrees via linear tier interpolation
+    const bool onGround = (player.flags & simulation::PlayerFlags::ON_GROUND) != 0;
+    const float horizSpeed = std::sqrt(player.velocity.x * player.velocity.x + player.velocity.y * player.velocity.y);
+
+    float spreadDeg = 0.0f;
+    if (!onGround) {
+        // Airborne remains a hard override — jump-spread is intentionally a hard state in tactical shooters
+        spreadDeg = def.airborneSpreadDeg;
+    } else if (horizSpeed <= def.speedThresholdStanding) {
+        spreadDeg = def.standStillSpreadDeg;
+    } else if (horizSpeed <= def.speedThresholdWalking) {
+        const float t = (horizSpeed - def.speedThresholdStanding) /
+                        (def.speedThresholdWalking - def.speedThresholdStanding);
+        spreadDeg = std::lerp(def.standStillSpreadDeg, def.walkSpreadDeg, std::clamp(t, 0.0f, 1.0f));
+    } else {
+        // Between walking threshold and run speed: interpolate from walkSpreadDeg to runSpreadDeg
+        constexpr float MAX_RUN_SPEED = 6.5f;
+        const float t = (horizSpeed - def.speedThresholdWalking) /
+                        (MAX_RUN_SPEED - def.speedThresholdWalking);
+        spreadDeg = std::lerp(def.walkSpreadDeg, def.runSpreadDeg, std::clamp(t, 0.0f, 1.0f));
+    }
+
+    // 2. Uniform-disc sampling with square-root radial scaling:
+    // theta = 2 * PI * Hash1(fireTick, shotsFiredThisBurst)
+    // r     = spreadRadiusForCurrentTier * sqrt(Hash2(fireTick, shotsFiredThisBurst))
+    // Seeded independently with two distinct deterministic pseudo-random functions in [0, 1)
+    const float theta = TWO_PI * Hash1(currentTick, state.shotsFiredThisBurst);
+    const float r = spreadDeg * std::sqrt(Hash2(currentTick, state.shotsFiredThisBurst));
+
+    const float conePitchOffsetDeg = r * std::sin(theta);
+    const float coneYawOffsetDeg   = r * std::cos(theta);
+
+    // --- Combine Directions: ---
+    // Shot N leaves the barrel carrying shot N's OWN kick in addition to previously accumulated recoil:
+    //   effectivePitch = player.viewAngles.x + player.recoilPitch + result.recoilPitchDelta
+    //   effectiveYaw   = player.viewAngles.y + player.recoilYaw   + result.recoilYawDelta
+    // The caller accumulates result.recoilPitchDelta/recoilYawDelta into player.recoilPitch/recoilYaw AFTER StepWeapon returns.
+    const float effectivePitch = player.viewAngles.x + player.recoilPitch + result.recoilPitchDelta;
+    const float effectiveYaw   = player.viewAngles.y + player.recoilYaw   + result.recoilYawDelta;
+
+    float finalPitchDeg = effectivePitch + conePitchOffsetDeg;
+    float finalYawDeg   = effectiveYaw   + coneYawOffsetDeg;
+
+    // Clamp pitch to avoid gimbal singularities
+    finalPitchDeg = std::clamp(finalPitchDeg, -89.0f, 89.0f);
+
+    const float pitchRad = finalPitchDeg * DEG2RAD;
+    const float yawRad   = finalYawDeg   * DEG2RAD;
+
+    result.finalFireDirection = Vec3{
+        std::cos(pitchRad) * std::cos(yawRad),
+        std::cos(pitchRad) * std::sin(yawRad),
+        std::sin(pitchRad)
+    }.Normalized();
+
+    // Eye origin height: 0.70m above capsule center when standing, scaled when ducking
+    constexpr float DUCKING_EYE_OFFSET_SCALE = 0.70f;
+    const float eyeOffset = ((player.flags & simulation::PlayerFlags::DUCKING) != 0)
+        ? (def.eyeOffsetZ * DUCKING_EYE_OFFSET_SCALE)
+        : def.eyeOffsetZ;
+    result.fireOrigin = player.position + Vec3{0.0f, 0.0f, eyeOffset};
+
+    return result;
 }
 
 } // namespace simulation

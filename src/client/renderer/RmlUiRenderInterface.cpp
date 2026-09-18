@@ -1,4 +1,5 @@
 #include "RmlUiRenderInterface.hpp"
+#include "VulkanTextureUpload.hpp"
 
 #include <iostream>
 #include <fstream>
@@ -592,132 +593,21 @@ Rml::TextureHandle RmlUiRenderInterface::GenerateTexture(
         return 0;
     }
 
-    const uint32_t width  = static_cast<uint32_t>(source_dimensions.x);
-    const uint32_t height = static_cast<uint32_t>(source_dimensions.y);
-    const VkDeviceSize imageSize = width * height * 4;
-
-    // 1. Host-visible staging buffer
-    VkBufferCreateInfo stagingBufInfo{};
-    stagingBufInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-    stagingBufInfo.size  = imageSize;
-    stagingBufInfo.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-
-    VmaAllocationCreateInfo stagingAllocInfo{};
-    stagingAllocInfo.usage = VMA_MEMORY_USAGE_AUTO;
-    stagingAllocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
-
-    VkBuffer stagingBuffer = VK_NULL_HANDLE;
-    VmaAllocation stagingAlloc = VK_NULL_HANDLE;
-    VmaAllocationInfo stagingResult{};
-
-    if (vmaCreateBuffer(m_allocator, &stagingBufInfo, &stagingAllocInfo, &stagingBuffer, &stagingAlloc, &stagingResult) != VK_SUCCESS) {
-        return 0;
-    }
-
-    std::memcpy(stagingResult.pMappedData, source.data(), imageSize);
-    vmaFlushAllocation(m_allocator, stagingAlloc, 0, imageSize);
-
-    // 2. Allocate Device-Local Texture Image
-    VkImageCreateInfo imgInfo{};
-    imgInfo.sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    imgInfo.imageType     = VK_IMAGE_TYPE_2D;
-    imgInfo.format        = VK_FORMAT_R8G8B8A8_UNORM;
-    imgInfo.extent.width  = width;
-    imgInfo.extent.height = height;
-    imgInfo.extent.depth  = 1;
-    imgInfo.mipLevels     = 1;
-    imgInfo.arrayLayers   = 1;
-    imgInfo.samples       = VK_SAMPLE_COUNT_1_BIT;
-    imgInfo.tiling        = VK_IMAGE_TILING_OPTIMAL;
-    imgInfo.usage         = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-    imgInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-
-    VmaAllocationCreateInfo devAllocInfo{};
-    devAllocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-
     TextureResource tex{};
-    tex.width  = width;
-    tex.height = height;
+    tex.width  = static_cast<uint32_t>(source_dimensions.x);
+    tex.height = static_cast<uint32_t>(source_dimensions.y);
 
-    if (vmaCreateImage(m_allocator, &imgInfo, &devAllocInfo, &tex.image, &tex.allocation, nullptr) != VK_SUCCESS) {
-        vmaDestroyBuffer(m_allocator, stagingBuffer, stagingAlloc);
-        return 0;
-    }
-
-    // 3. Upload & Layout Transition Command
-    VkCommandBufferAllocateInfo cmdAlloc{};
-    cmdAlloc.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    cmdAlloc.commandPool        = m_commandPool;
-    cmdAlloc.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    cmdAlloc.commandBufferCount = 1;
-
-    VkCommandBuffer xferCmd = VK_NULL_HANDLE;
-    vkAllocateCommandBuffers(m_device, &cmdAlloc, &xferCmd);
-
-    VkCommandBufferBeginInfo beginInfo{};
-    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(xferCmd, &beginInfo);
-
-    // Transition Undefined -> Transfer Dst
-    VkImageMemoryBarrier barrier{};
-    barrier.sType                           = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    barrier.oldLayout                       = VK_IMAGE_LAYOUT_UNDEFINED;
-    barrier.newLayout                       = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    barrier.srcAccessMask                   = 0;
-    barrier.dstAccessMask                   = VK_ACCESS_TRANSFER_WRITE_BIT;
-    barrier.image                           = tex.image;
-    barrier.subresourceRange.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
-    barrier.subresourceRange.baseMipLevel   = 0;
-    barrier.subresourceRange.levelCount     = 1;
-    barrier.subresourceRange.baseArrayLayer = 0;
-    barrier.subresourceRange.layerCount     = 1;
-
-    vkCmdPipelineBarrier(xferCmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
-
-    VkBufferImageCopy copyRegion{};
-    copyRegion.bufferOffset      = 0;
-    copyRegion.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    copyRegion.imageSubresource.layerCount = 1;
-    copyRegion.imageExtent       = { width, height, 1 };
-
-    vkCmdCopyBufferToImage(xferCmd, stagingBuffer, tex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copyRegion);
-
-    // Transition Transfer Dst -> Shader Read Optimal
-    barrier.oldLayout     = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    barrier.newLayout     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-
-    vkCmdPipelineBarrier(xferCmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
-
-    vkEndCommandBuffer(xferCmd);
-
-    VkSubmitInfo submitInfo{};
-    submitInfo.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    submitInfo.commandBufferCount = 1;
-    submitInfo.pCommandBuffers    = &xferCmd;
-
-    vkQueueSubmit(m_graphicsQueue, 1, &submitInfo, VK_NULL_HANDLE);
-    vkQueueWaitIdle(m_graphicsQueue);
-
-    vkFreeCommandBuffers(m_device, m_commandPool, 1, &xferCmd);
-    vmaDestroyBuffer(m_allocator, stagingBuffer, stagingAlloc);
-
-    // 4. Create Image View
-    VkImageViewCreateInfo viewInfo{};
-    viewInfo.sType                           = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    viewInfo.image                           = tex.image;
-    viewInfo.viewType                        = VK_IMAGE_VIEW_TYPE_2D;
-    viewInfo.format                          = VK_FORMAT_R8G8B8A8_UNORM;
-    viewInfo.subresourceRange.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
-    viewInfo.subresourceRange.baseMipLevel   = 0;
-    viewInfo.subresourceRange.levelCount     = 1;
-    viewInfo.subresourceRange.baseArrayLayer = 0;
-    viewInfo.subresourceRange.layerCount     = 1;
-
-    if (vkCreateImageView(m_device, &viewInfo, nullptr, &tex.imageView) != VK_SUCCESS) {
-        vmaDestroyImage(m_allocator, tex.image, tex.allocation);
+    if (!UploadTextureRGBA8(
+            m_device,
+            m_allocator,
+            m_commandPool,
+            m_graphicsQueue,
+            source.data(),
+            tex.width,
+            tex.height,
+            tex.image,
+            tex.allocation,
+            tex.imageView)) {
         return 0;
     }
 
