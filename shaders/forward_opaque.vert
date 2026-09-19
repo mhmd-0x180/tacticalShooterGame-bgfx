@@ -1,12 +1,13 @@
 #version 450
 
 // -----------------------------------------------------------------------------
-// Vertex Attributes (Matching VertexPosNormCol layout)
+// Vertex Attributes (Matching 5-attribute Vertex layout)
 // -----------------------------------------------------------------------------
 layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec2 inUV;
-layout(location = 3) in vec4 inColor;
+layout(location = 3) in vec2 inUV2;
+layout(location = 4) in vec4 inColor;
 
 // -----------------------------------------------------------------------------
 // Push Constants (Shared Pipeline Layout - 256 bytes)
@@ -29,8 +30,9 @@ layout(push_constant) uniform ScenePushConstants {
 // -----------------------------------------------------------------------------
 layout(location = 0) out vec3 vViewPos;    // Surface position in View Space
 layout(location = 1) out vec3 vViewNormal; // Surface normal in View Space
-layout(location = 2) out vec2 vUV;         // Texture coordinates
-layout(location = 3) out vec4 vColor;      // Interpolated vertex color
+layout(location = 2) out vec2 vUV;         // Primary Diffuse Texture coordinates
+layout(location = 3) out vec2 vUV2;        // Normal Map coordinates
+layout(location = 4) out vec4 vColor;      // Interpolated vertex color
 
 void main() {
     // World space position
@@ -45,6 +47,7 @@ void main() {
     vViewNormal = normalize(normalMatrix * inNormal);
 
     vUV    = inUV;
+    vUV2   = inUV2;
     vColor = inColor;
 
     // Clip space output position

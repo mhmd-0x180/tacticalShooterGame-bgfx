@@ -11,38 +11,41 @@ namespace simulation {
 // -----------------------------------------------------------------------------
 
 // Tactical Assault Rifle: 25-round pattern
-// Vertical climb (shots 1-6), right drift (shots 7-12), left sway (shots 13-19), settle/re-center (shots 20-25)
+// Full tactical climb to ~6.4 degrees total pitch, wide lateral S-curve sway, and ceiling loop
 const std::array<RecoilShot, RIFLE_RECOIL_COUNT> G_RIFLE_RECOIL_TABLE = {{
-    { 0.70f,  0.00f }, // Shot 1: initial punch up
-    { 0.95f, -0.05f }, // Shot 2: vertical rise
-    { 1.10f, -0.08f }, // Shot 3: strong rise
-    { 1.05f,  0.05f }, // Shot 4: peak climb
-    { 0.85f,  0.15f }, // Shot 5: transitioning to right pull
+    // --- Climb phase: shots 1-11 (full tactical climb to ~6.4 degrees) ---
+    { 0.70f,  0.00f }, // Shot 1
+    { 0.95f, -0.05f }, // Shot 2
+    { 1.10f, -0.08f }, // Shot 3
+    { 1.05f,  0.05f }, // Shot 4
+    { 0.85f,  0.15f }, // Shot 5
     { 0.65f,  0.30f }, // Shot 6
-    { 0.45f,  0.50f }, // Shot 7: right swing starts
+    { 0.45f,  0.50f }, // Shot 7
     { 0.30f,  0.70f }, // Shot 8
     { 0.20f,  0.75f }, // Shot 9
     { 0.10f,  0.60f }, // Shot 10
-    { 0.05f,  0.40f }, // Shot 11
-    {-0.05f,  0.15f }, // Shot 12: right peak reversing
-    {-0.10f, -0.25f }, // Shot 13: left swing
-    {-0.05f, -0.55f }, // Shot 14
-    { 0.05f, -0.75f }, // Shot 15: left apex
-    { 0.10f, -0.70f }, // Shot 16
-    { 0.15f, -0.50f }, // Shot 17
-    { 0.05f, -0.25f }, // Shot 18
-    {-0.05f,  0.00f }, // Shot 19: crossing center
-    { 0.00f,  0.25f }, // Shot 20: gentle right settle
-    { 0.05f,  0.35f }, // Shot 21
-    { 0.00f,  0.25f }, // Shot 22
-    {-0.05f,  0.10f }, // Shot 23
-    { 0.00f, -0.05f }, // Shot 24
-    { 0.00f,  0.00f }  // Shot 25: settled
+    { 0.05f,  0.40f }, // Shot 11: ceiling reached (~6.4 deg)
+    // --- Ceiling / loop phase: shots 12-25 (net zero pitch sum across loop, wide lateral sway) ---
+    {  0.08f, -0.15f }, // Shot 12
+    { -0.04f, -0.45f }, // Shot 13
+    {  0.06f, -0.70f }, // Shot 14: left apex
+    { -0.05f, -0.55f }, // Shot 15
+    {  0.05f, -0.30f }, // Shot 16
+    { -0.06f, -0.10f }, // Shot 17: crossing center
+    {  0.08f,  0.25f }, // Shot 18
+    { -0.04f,  0.55f }, // Shot 19: right apex
+    {  0.05f,  0.70f }, // Shot 20
+    { -0.05f,  0.50f }, // Shot 21
+    {  0.06f,  0.25f }, // Shot 22
+    { -0.06f,  0.05f }, // Shot 23
+    {  0.04f, -0.10f }, // Shot 24
+    { -0.17f, -0.40f }  // Shot 25: (sum of pitch: 0.00f)
 }};
 
 // Phantom Carbine: 20-round pattern
-// Rapid initial climb, sharp right whip, counter-left stabilization
+// Snappy initial climb to ~5.3 degrees with heavy lateral whip
 const std::array<RecoilShot, MARKSMAN_RECOIL_COUNT> G_MARKSMAN_RECOIL_TABLE = {{
+    // --- Climb phase: shots 1-10 (climb to ~5.3 degrees) ---
     { 0.60f,  0.00f }, // Shot 1
     { 0.80f,  0.05f }, // Shot 2
     { 0.95f,  0.10f }, // Shot 3
@@ -52,17 +55,18 @@ const std::array<RecoilShot, MARKSMAN_RECOIL_COUNT> G_MARKSMAN_RECOIL_TABLE = {{
     { 0.35f,  0.62f }, // Shot 7
     { 0.20f,  0.65f }, // Shot 8
     { 0.10f,  0.50f }, // Shot 9
-    {-0.05f,  0.20f }, // Shot 10
-    {-0.15f, -0.20f }, // Shot 11: quick left transition
-    {-0.10f, -0.50f }, // Shot 12
-    { 0.00f, -0.65f }, // Shot 13
-    { 0.10f, -0.60f }, // Shot 14
-    { 0.05f, -0.40f }, // Shot 15
-    {-0.05f, -0.15f }, // Shot 16
-    { 0.00f,  0.10f }, // Shot 17
-    { 0.05f,  0.20f }, // Shot 18
-    { 0.00f,  0.15f }, // Shot 19
-    { 0.00f,  0.00f }  // Shot 20: steady
+    { 0.05f,  0.25f }, // Shot 10: ceiling reached (~5.25 deg)
+    // --- Ceiling / loop phase: shots 11-20 (net zero pitch sum across loop) ---
+    {  0.08f, -0.20f }, // Shot 11
+    { -0.04f, -0.55f }, // Shot 12
+    {  0.06f, -0.70f }, // Shot 13: left apex
+    { -0.05f, -0.45f }, // Shot 14
+    {  0.05f, -0.15f }, // Shot 15: center transition
+    { -0.06f,  0.20f }, // Shot 16
+    {  0.07f,  0.55f }, // Shot 17: right apex
+    { -0.04f,  0.65f }, // Shot 18
+    {  0.05f,  0.30f }, // Shot 19
+    { -0.12f, -0.05f }  // Shot 20: (sum of pitch: 0.00f)
 }};
 
 namespace {
@@ -99,13 +103,32 @@ constexpr float TWO_PI  = 6.28318530717958647692f;
 // -----------------------------------------------------------------------------
 void ApplyRecoilRecovery(
     simulation::PlayerStateHot& player,
+    const WeaponState& state,
     const WeaponDef& def,
+    uint32_t currentTick,
     float dt
 ) noexcept {
     if (dt <= 0.0f) return;
+
+    // Grace period: suppress decay while spraying or within one full fire interval after the
+    // last shot (+ 2 ticks margin so decay never fires between consecutive automatic shots).
+    // Using def.fireIntervalTicks makes this correct for any weapon fire rate.
+    const uint32_t graceTicks = def.fireIntervalTicks + 2;
+    if (state.lastFireTick > 0 && currentTick >= state.lastFireTick &&
+        (currentTick - state.lastFireTick) <= graceTicks) {
+        return;
+    }
+
     const float decayAlpha = std::clamp(dt * def.recoilRecoveryRate, 0.0f, 1.0f);
     player.recoilPitch = std::lerp(player.recoilPitch, 0.0f, decayAlpha);
     player.recoilYaw   = std::lerp(player.recoilYaw,   0.0f, decayAlpha);
+
+    if (std::abs(player.recoilPitch) < 0.001f) {
+        player.recoilPitch = 0.0f;
+    }
+    if (std::abs(player.recoilYaw) < 0.001f) {
+        player.recoilYaw = 0.0f;
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -240,10 +263,22 @@ FireResult StepWeapon(
 
     // --- System A: Deterministic Recoil Pattern (Affects Camera / View Angles via caller) ---
     if (def.recoilTable && def.recoilTableLength > 0) {
-        const uint32_t shotIdx = state.shotsFiredThisBurst - 1;
-        const uint32_t tableIdx = def.recoilTableLoops
-            ? (shotIdx % def.recoilTableLength)
-            : std::min(shotIdx, def.recoilTableLength - 1);
+        const uint32_t shotIdx    = state.shotsFiredThisBurst - 1;
+        const uint32_t loopStart  = def.recoilTableLoops ? def.recoilLoopStartIndex : def.recoilTableLength;
+        uint32_t tableIdx;
+
+        if (shotIdx < loopStart) {
+            // Initial climb phase — walk the table entry-by-entry until the loop-start shot
+            tableIdx = shotIdx;
+        } else if (def.recoilTableLoops) {
+            // Ceiling / sway loop: cycles through [loopStart, recoilTableLength) indefinitely.
+            // Activates from shot (loopStart+1) onward — within the first magazine.
+            const uint32_t loopLength = def.recoilTableLength - loopStart;
+            tableIdx = loopStart + ((shotIdx - loopStart) % loopLength);
+        } else {
+            // No loop — clamp to last entry
+            tableIdx = def.recoilTableLength - 1;
+        }
 
         const RecoilShot& shot = def.recoilTable[tableIdx];
         result.recoilPitchDelta = shot.pitchOffset;
@@ -273,7 +308,15 @@ FireResult StepWeapon(
         spreadDeg = std::lerp(def.walkSpreadDeg, def.runSpreadDeg, std::clamp(t, 0.0f, 1.0f));
     }
 
-    // 2. Uniform-disc sampling with square-root radial scaling:
+    // 2. Dynamic continuous spray bloom (Tactical burst penalty):
+    // First 2 shots maintain pure baseline precision.
+    // Shots 3-8 progressively ramp up to continuousSpraySpreadDeg and hold throughout sustained spray / infinite ammo.
+    if (state.shotsFiredThisBurst > 2 && def.continuousSpraySpreadDeg > 0.0f) {
+        const float burstT = std::clamp(static_cast<float>(state.shotsFiredThisBurst - 2) / 6.0f, 0.0f, 1.0f);
+        spreadDeg += def.continuousSpraySpreadDeg * burstT;
+    }
+
+    // 3. Uniform-disc sampling with square-root radial scaling:
     // theta = 2 * PI * Hash1(fireTick, shotsFiredThisBurst)
     // r     = spreadRadiusForCurrentTier * sqrt(Hash2(fireTick, shotsFiredThisBurst))
     // Seeded independently with two distinct deterministic pseudo-random functions in [0, 1)
@@ -284,12 +327,12 @@ FireResult StepWeapon(
     const float coneYawOffsetDeg   = r * std::cos(theta);
 
     // --- Combine Directions: ---
-    // Shot N leaves the barrel carrying shot N's OWN kick in addition to previously accumulated recoil:
-    //   effectivePitch = player.viewAngles.x + player.recoilPitch + result.recoilPitchDelta
-    //   effectiveYaw   = player.viewAngles.y + player.recoilYaw   + result.recoilYawDelta
-    // The caller accumulates result.recoilPitchDelta/recoilYawDelta into player.recoilPitch/recoilYaw AFTER StepWeapon returns.
-    const float effectivePitch = player.viewAngles.x + player.recoilPitch + result.recoilPitchDelta;
-    const float effectiveYaw   = player.viewAngles.y + player.recoilYaw   + result.recoilYawDelta;
+    // Shot N leaves the barrel along the current aiming direction (carrying already accumulated recoil) + spread cone:
+    //   effectivePitch = player.viewAngles.x + player.recoilPitch
+    //   effectiveYaw   = player.viewAngles.y + player.recoilYaw
+    // Shot N's own kick (recoilPitchDelta/recoilYawDelta) is returned to the caller to kick the camera AFTER firing.
+    const float effectivePitch = player.viewAngles.x + player.recoilPitch;
+    const float effectiveYaw   = player.viewAngles.y + player.recoilYaw;
 
     float finalPitchDeg = effectivePitch + conePitchOffsetDeg;
     float finalYawDeg   = effectiveYaw   + coneYawOffsetDeg;

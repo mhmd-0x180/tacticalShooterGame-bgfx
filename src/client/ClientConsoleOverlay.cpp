@@ -443,6 +443,10 @@ bool ClientConsoleOverlay::ProcessEvent(const SDL_Event& event) noexcept {
             return true;
         }
 
+        case SDL_EVENT_QUIT:
+        case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+            return false; // Never swallow application or window close events
+
         default:
             return true; // Swallow all other events while console is open
     }

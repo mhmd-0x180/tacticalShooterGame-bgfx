@@ -1,0 +1,45 @@
+<rml>
+<head>
+    <title>Tactical Settings Menu</title>
+    <link type="text/rcss" href="menu_shell.rcss"/>
+</head>
+<body data-model="menu">
+    <div id="menu-backdrop">
+        <!-- Left Sidebar Navigation -->
+        <div id="menu-sidebar">
+            <div class="sidebar-header">
+                <div class="game-logo">TACTICAL</div>
+                <div class="game-sub">SYSTEM SETTINGS</div>
+            </div>
+
+            <div class="sidebar-nav">
+                <button class="nav-btn" data-class-active="current_tab == 'video'" data-event-click="switch_tab('video')">
+                    VIDEO
+                </button>
+                <button class="nav-btn" data-class-active="current_tab == 'audio'" data-event-click="switch_tab('audio')">
+                    AUDIO
+                </button>
+                <button class="nav-btn" data-class-active="current_tab == 'controls'" data-event-click="switch_tab('controls')">
+                    CONTROLS
+                </button>
+                <button class="nav-btn" data-class-active="current_tab == 'crosshair'" data-event-click="switch_tab('crosshair')">
+                    CROSSHAIR
+                </button>
+                <button class="nav-btn nav-btn-debug" data-class-active="current_tab == 'debug'" data-event-click="switch_tab('debug')">
+                    DEBUG &amp; CVARS
+                </button>
+                <button class="nav-btn" data-class-active="current_tab == 'general'" data-event-click="switch_tab('general')">
+                    GENERAL
+                </button>
+            </div>
+
+            <div class="sidebar-footer">
+                <button id="btn-quit" class="quit-btn" data-event-click="quit_game">
+                    QUIT GAME
+                </button>
+                <div class="build-info">128HZ GNS | BUILD 2026.09</div>
+            </div>
+        </div>
+    </div>
+</body>
+</rml>

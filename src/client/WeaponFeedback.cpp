@@ -41,9 +41,11 @@ simulation::FireResult WeaponFeedback::PredictTick(
         // Recoil Kick: ViewModelRenderer consumes recoilPitchDelta/recoilYawDelta directly
         // so visual gun kick matches the actual per-shot recoil applied to camera
         if (m_viewModelRenderer) {
-            const float pitchKick = -0.012f * (fireResult.recoilPitchDelta > 0.0f ? fireResult.recoilPitchDelta : 0.5f);
-            const float yawKick   =  0.015f * fireResult.recoilYawDelta;
-            m_viewModelRenderer->ApplyRecoilKick(simulation::Vec3{ yawKick, pitchKick, 0.035f });
+            const float absPitch = std::abs(fireResult.recoilPitchDelta);
+            const float punchScale = (absPitch > 0.05f) ? absPitch : 0.20f;
+            const float pitchKick = -0.005f * punchScale;
+            const float yawKick   =  0.006f * fireResult.recoilYawDelta;
+            m_viewModelRenderer->ApplyRecoilKick(simulation::Vec3{ yawKick, pitchKick, 0.015f });
         }
 
         // Visible Muzzle Tracer: Compute weapon barrel tip origin using camera basis vectors
@@ -97,8 +99,8 @@ simulation::FireResult WeaponFeedback::PredictTick(
         }
     }
 
-    // 4. Logging & Diagnostics: Log only on state transition, guarded by cl_showpos
-    if (core::ConsoleVariables::GetBool("cl_showpos")) {
+    // 4. Logging & Diagnostics: Log only on state transition, guarded by cl_showtelemetry
+    if (core::ConsoleVariables::GetBool("cl_showtelemetry")) {
         if (localState.currentAmmoInMag != m_prevLoggedAmmoInMag ||
             localState.reserveAmmo      != m_prevLoggedReserveAmmo ||
             localState.isReloading      != m_prevLoggedIsReloading) {

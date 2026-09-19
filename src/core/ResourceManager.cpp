@@ -595,12 +595,23 @@ ResourceHandle ResourceManager::LoadMesh(std::string_view path) {
                 payload->success            = true;
                 payload->diffuseTexturePath = std::move(imported.diffuseTexturePath);
                 payload->indices            = std::move(imported.indices);
-                payload->vertices.resize(imported.vertices.size());
-                std::memcpy(
-                    payload->vertices.data(),
-                    imported.vertices.data(),
-                    imported.vertices.size() * sizeof(client::renderer::Vertex)
-                );
+                payload->vertices.clear();
+                payload->vertices.reserve(imported.vertices.size());
+                for (const auto& iv : imported.vertices) {
+                    client::renderer::Vertex rv{};
+                    rv.pos[0]    = iv.pos[0];
+                    rv.pos[1]    = iv.pos[1];
+                    rv.pos[2]    = iv.pos[2];
+                    rv.normal[0] = iv.normal[0];
+                    rv.normal[1] = iv.normal[1];
+                    rv.normal[2] = iv.normal[2];
+                    rv.uv[0]     = iv.uv[0];
+                    rv.uv[1]     = iv.uv[1];
+                    rv.color     = iv.color;
+                    rv.uv2[0]    = iv.uv2[0];
+                    rv.uv2[1]    = iv.uv2[1];
+                    payload->vertices.push_back(rv);
+                }
                 payload->textureWidth       = imported.textureWidth;
                 payload->textureHeight      = imported.textureHeight;
                 payload->texturePixels      = std::move(imported.texturePixels);

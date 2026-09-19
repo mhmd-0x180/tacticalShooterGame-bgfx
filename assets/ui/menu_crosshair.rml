@@ -1,0 +1,8 @@
+<rml>
+<head>
+    <title>Crosshair Settings</title>
+    <link type="text/rcss" href="menu_shell.rcss"/>
+</head>
+<body class="menu-tab-body" data-model="menu">
+</body>
+</rml>

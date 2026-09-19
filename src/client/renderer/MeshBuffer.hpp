@@ -22,10 +22,11 @@ namespace client::renderer {
 // Standard Vertex Format (VertexPosNormCol, 16-byte aligned)
 // -----------------------------------------------------------------------------
 struct alignas(16) Vertex {
-    float    pos[3];    // Local 3D coordinate (x, y, z)
-    float    normal[3]; // Surface normal vector (nx, ny, nz)
-    float    uv[2];     // Texture coordinates (u, v)
-    uint32_t color;     // Packed 8-8-8-8 RGBA (little-endian: R in LSB, A in MSB)
+    float    pos[3]{0.0f, 0.0f, 0.0f};    // Local 3D coordinate (x, y, z)
+    float    normal[3]{0.0f, 1.0f, 0.0f}; // Surface normal vector (nx, ny, nz)
+    float    uv[2]{0.0f, 0.0f};           // Primary Diffuse Texture coordinates (u, v)
+    uint32_t color{0xFFFFFFFFu};          // Packed 8-8-8-8 RGBA (little-endian: R in LSB, A in MSB)
+    float    uv2[2]{0.0f, 0.0f};          // Secondary / Normal Map coordinates (u, v)
 };
 
 // Helper: Pack RGBA bytes into uint32_t

@@ -215,11 +215,12 @@ bool ViewModelRenderer::Init(
         0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX
     };
 
-    const std::array<VkVertexInputAttributeDescription, 4> attrDescs = {{
+    const std::array<VkVertexInputAttributeDescription, 5> attrDescs = {{
         { 0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, pos) },
         { 1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, normal) },
         { 2, 0, VK_FORMAT_R32G32_SFLOAT,    offsetof(Vertex, uv) },
-        { 3, 0, VK_FORMAT_R8G8B8A8_UNORM,   offsetof(Vertex, color) }
+        { 3, 0, VK_FORMAT_R32G32_SFLOAT,    offsetof(Vertex, uv2) },
+        { 4, 0, VK_FORMAT_R8G8B8A8_UNORM,   offsetof(Vertex, color) }
     }};
 
     VkPipelineVertexInputStateCreateInfo vertexInput{};

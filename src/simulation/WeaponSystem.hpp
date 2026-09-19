@@ -72,6 +72,7 @@ struct WeaponDef {
     const RecoilShot* recoilTable{nullptr};
     uint32_t recoilTableLength{0};
     bool recoilTableLoops{false};        // true = wrap past end, false = clamp/hold last value
+    uint32_t recoilLoopStartIndex{0};   // when looping, wrap to this index instead of 0 (ceiling-phase entry point)
     uint32_t patternResetTicks{0};       // ticks of NOT firing required before shot-index resets to 0
     float recoilRecoveryRate{12.0f};     // exponential decay rate for VISIBLE camera recoil offset easing back to zero
 
@@ -80,6 +81,7 @@ struct WeaponDef {
     float walkSpreadDeg{0.0f};
     float runSpreadDeg{0.0f};
     float airborneSpreadDeg{0.0f};
+    float continuousSpraySpreadDeg{0.0f};// Dynamic firing inaccuracy bloom accumulated during sustained spray
     float speedThresholdStanding{0.15f}; // below this speed (m/s) = "standing" for accuracy purposes
     float speedThresholdWalking{3.50f};  // below this = walking-tier spread; above = running-tier
 };
@@ -121,12 +123,15 @@ static_assert(std::is_standard_layout_v<FireResult> && std::is_trivially_copyabl
 // -----------------------------------------------------------------------------
 // 4. Caller Contract (Camera & Viewmodel Integration Guide)
 // -----------------------------------------------------------------------------
-// Every tick, regardless of firing:
-//   ApplyRecoilRecovery(player, def, TICK_DELTA);
+// Every tick:
+//   ApplyRecoilRecovery(player, state, def, currentTick, TICK_DELTA);
+//   (Grace period: if (currentTick - state.lastFireTick) < kRecoveryStartDelayTicks,
+//    recoil recovery returns early without decaying so continuous spray recoil
+//    accumulates uninterrupted across the full pattern)
 // In StepWeapon:
-//   Shot N computes effective view angles:
-//     effectivePitch = player.viewAngles.x + player.recoilPitch + thisShotRecoilPitchDelta
-//     effectiveYaw   = player.viewAngles.y + player.recoilYaw   + thisShotRecoilYawDelta
+//   Shot N computes effective view angles from already accumulated recoil:
+//     effectivePitch = player.viewAngles.x + player.recoilPitch
+//     effectiveYaw   = player.viewAngles.y + player.recoilYaw
 //   and uses effectivePitch/effectiveYaw + System B spread to build finalFireDirection.
 // After StepWeapon returns, if result.didFire:
 //   player.recoilPitch += result.recoilPitchDelta;
@@ -140,7 +145,7 @@ static_assert(std::is_standard_layout_v<FireResult> && std::is_trivially_copyabl
 // recoilYawDelta directly, synchronizing gun kick to camera punch.
 
 // -----------------------------------------------------------------------------
-// 5. Predefined Weapon Recoil Tables & Factory Functions
+// 5. Weapon Definitions Factory Functions
 // -----------------------------------------------------------------------------
 
 // Weapon 1: Tactical Assault Rifle (Fast-firing 660 RPM, moderate punch, controllable S-curve)
@@ -173,16 +178,18 @@ extern const std::array<RecoilShot, MARKSMAN_RECOIL_COUNT> G_MARKSMAN_RECOIL_TAB
 
     def.recoilTable = G_RIFLE_RECOIL_TABLE.data();
     def.recoilTableLength = RIFLE_RECOIL_COUNT;
-    def.recoilTableLoops = false;     // Clamps to last entry on sustained spray
-    def.patternResetTicks = 45;       // ~0.35s of not firing resets burst index
-    def.recoilRecoveryRate = 14.0f;   // Crisp exponential return to center
+    def.recoilTableLoops = true;          // Loops ceiling-sway entries indefinitely during sustained fire
+    def.recoilLoopStartIndex = 11;        // Loop starts at entry 11 (shot 12)
+    def.patternResetTicks = 45;           // ~0.35s pause resets spray pattern to shot 1
+    def.recoilRecoveryRate = 12.0f;       // Smooth, responsive recoil recovery back to center
 
-    def.standStillSpreadDeg = 0.08f;  // High precision when stationary
-    def.walkSpreadDeg       = 1.20f;  // Noticeable spread while walking
-    def.runSpreadDeg        = 4.50f;  // Heavy spread penalty when running
-    def.airborneSpreadDeg   = 7.00f;  // Inaccurate while airborne
-    def.speedThresholdStanding = 0.15f;
-    def.speedThresholdWalking  = 3.50f;
+    def.standStillSpreadDeg         = 0.06f;  // High precision on first shots while still
+    def.continuousSpraySpreadDeg    = 1.40f;  // Authentic continuous spray bloom cone
+    def.walkSpreadDeg               = 3.80f;  // Heavy spread penalty while walking
+    def.runSpreadDeg                = 12.50f; // Massive spread penalty when running (inaccurate)
+    def.airborneSpreadDeg           = 18.00f; // Very heavy spread while airborne/jumping
+    def.speedThresholdStanding      = 0.60f;  // Tight stationary deadzone
+    def.speedThresholdWalking       = 2.40f;
 
     return def;
 }
@@ -221,16 +228,18 @@ extern const std::array<RecoilShot, MARKSMAN_RECOIL_COUNT> G_MARKSMAN_RECOIL_TAB
 
     def.recoilTable = G_MARKSMAN_RECOIL_TABLE.data();
     def.recoilTableLength = MARKSMAN_RECOIL_COUNT;
-    def.recoilTableLoops = false;
-    def.patternResetTicks = 40;       // ~0.31s recovery
-    def.recoilRecoveryRate = 16.0f;   // Very fast recoil stabilization
+    def.recoilTableLoops = true;          // Loops ceiling-sway entries indefinitely during sustained fire
+    def.recoilLoopStartIndex = 10;        // Loop starts at entry 10 (shot 11)
+    def.patternResetTicks = 40;           // ~0.31s pause resets spray pattern
+    def.recoilRecoveryRate = 14.0f;       // Snappy recoil recovery
 
-    def.standStillSpreadDeg = 0.05f;  // Pinpoint first bullet
-    def.walkSpreadDeg       = 0.90f;
-    def.runSpreadDeg        = 3.80f;
-    def.airborneSpreadDeg   = 6.00f;
-    def.speedThresholdStanding = 0.15f;
-    def.speedThresholdWalking  = 3.50f;
+    def.standStillSpreadDeg         = 0.05f;  // Pinpoint first bullet
+    def.continuousSpraySpreadDeg    = 1.20f;  // Authentic continuous spray bloom cone
+    def.walkSpreadDeg               = 3.20f;  // Heavy spread penalty while walking
+    def.runSpreadDeg                = 11.00f; // Massive spread penalty when running
+    def.airborneSpreadDeg           = 16.00f; // Very heavy spread while airborne/jumping
+    def.speedThresholdStanding      = 0.60f;
+    def.speedThresholdWalking       = 2.40f;
 
     return def;
 }
@@ -270,12 +279,17 @@ inline constexpr WeaponDef G_WEAPON_DESERT_EAGLE = G_WEAPON_PHANTOM;
     return nullptr;
 }
 
+// Grace period delay before recoil decay begins after the last shot
+inline constexpr uint32_t kRecoveryStartDelayTicks = 12;
+
 // -----------------------------------------------------------------------------
-// 6. Recoil Recovery (Pure Function, called every tick unconditionally)
+// 6. Recoil Recovery
 // -----------------------------------------------------------------------------
 void ApplyRecoilRecovery(
     simulation::PlayerStateHot& player,
+    const WeaponState& state,
     const WeaponDef& def,
+    uint32_t currentTick,
     float dt
 ) noexcept;
 

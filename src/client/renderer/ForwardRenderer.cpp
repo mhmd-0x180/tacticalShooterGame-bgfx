@@ -164,7 +164,7 @@ void ForwardRenderer::Shutdown() noexcept {
             m_cullPipelineLayout = VK_NULL_HANDLE;
         }
 
-        // Clean up fallback 1x1 white texture & sampler
+        // Clean up fallback textures & sampler
         if (m_whiteImageView != VK_NULL_HANDLE) {
             vkDestroyImageView(m_device, m_whiteImageView, nullptr);
             m_whiteImageView = VK_NULL_HANDLE;
@@ -173,6 +173,15 @@ void ForwardRenderer::Shutdown() noexcept {
             vmaDestroyImage(m_allocator, m_whiteImage, m_whiteAllocation);
             m_whiteImage = VK_NULL_HANDLE;
             m_whiteAllocation = VK_NULL_HANDLE;
+        }
+        if (m_flatNormalImageView != VK_NULL_HANDLE) {
+            vkDestroyImageView(m_device, m_flatNormalImageView, nullptr);
+            m_flatNormalImageView = VK_NULL_HANDLE;
+        }
+        if (m_flatNormalImage != VK_NULL_HANDLE) {
+            vmaDestroyImage(m_allocator, m_flatNormalImage, m_flatNormalAllocation);
+            m_flatNormalImage = VK_NULL_HANDLE;
+            m_flatNormalAllocation = VK_NULL_HANDLE;
         }
         if (m_materialSampler != VK_NULL_HANDLE) {
             vkDestroySampler(m_device, m_materialSampler, nullptr);
@@ -279,20 +288,17 @@ bool ForwardRenderer::CreateDescriptorSetLayout() noexcept {
     }
 
     // -------------------------------------------------------------------------
-    // Set 2: Material Albedo Map (Fragment)
+    // Set 2: Material Albedo Map (Binding 0) & Normal Map (Binding 1)
     // -------------------------------------------------------------------------
-    const VkDescriptorSetLayoutBinding materialBinding{
-        0,
-        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-        1,
-        VK_SHADER_STAGE_FRAGMENT_BIT,
-        nullptr
-    };
+    const std::array<VkDescriptorSetLayoutBinding, 2> materialBindings = {{
+        { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },
+        { 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr }
+    }};
 
     VkDescriptorSetLayoutCreateInfo materialLayoutInfo{};
     materialLayoutInfo.sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    materialLayoutInfo.bindingCount = 1;
-    materialLayoutInfo.pBindings    = &materialBinding;
+    materialLayoutInfo.bindingCount = static_cast<uint32_t>(materialBindings.size());
+    materialLayoutInfo.pBindings    = materialBindings.data();
 
     return vkCreateDescriptorSetLayout(m_device, &materialLayoutInfo, nullptr, &m_materialSetLayout) == VK_SUCCESS;
 }
@@ -301,14 +307,14 @@ bool ForwardRenderer::CreateDescriptorPoolAndSets() noexcept {
     const std::array<VkDescriptorPoolSize, 3> poolSizes = {{
         { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) },
         { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5 * static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) },
-        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 32 }
+        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 256 }
     }};
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
     poolInfo.pPoolSizes    = poolSizes.data();
-    poolInfo.maxSets       = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT * 2 + 32);
+    poolInfo.maxSets       = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT * 2 + 128);
 
     if (vkCreateDescriptorPool(m_device, &poolInfo, nullptr, &m_descriptorPool) != VK_SUCCESS) {
         return false;
@@ -362,7 +368,7 @@ bool ForwardRenderer::CreateDescriptorPoolAndSets() noexcept {
         m_cameraMapped[f] = allocResult.pMappedData;
     }
 
-    // Create fallback 1x1 default white texture using a transient command pool
+    // Create fallback textures using a transient command pool
     VkCommandPool tempPool = VK_NULL_HANDLE;
     VkCommandPoolCreateInfo cmdPoolInfo{};
     cmdPoolInfo.sType            = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -382,9 +388,19 @@ bool ForwardRenderer::CreateDescriptorPoolAndSets() noexcept {
         m_whiteImageView
     );
 
+    const bool normalTexOk = CreateDefaultFlatNormalTexture(
+        m_device,
+        m_allocator,
+        tempPool,
+        m_context->GetGraphicsQueue(),
+        m_flatNormalImage,
+        m_flatNormalAllocation,
+        m_flatNormalImageView
+    );
+
     vkDestroyCommandPool(m_device, tempPool, nullptr);
 
-    if (!whiteTexOk) {
+    if (!whiteTexOk || !normalTexOk) {
         return false;
     }
 
@@ -400,6 +416,7 @@ bool ForwardRenderer::CreateDescriptorPoolAndSets() noexcept {
         m_descriptorPool,
         m_materialSetLayout,
         m_whiteImageView,
+        m_flatNormalImageView,
         m_materialSampler
     );
 
@@ -563,16 +580,17 @@ bool ForwardRenderer::CreatePipelines() noexcept {
         return false;
     }
 
-    // Vertex Input Definition (VertexPosNormCol, 16-byte aligned Vertex)
+    // Vertex Input Definition (16-byte aligned Vertex with dual UVs: uv for diffuse, uv2 for normal)
     const VkVertexInputBindingDescription bindingDesc{
         0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX
     };
 
-    const std::array<VkVertexInputAttributeDescription, 4> attrDescs = {{
+    const std::array<VkVertexInputAttributeDescription, 5> attrDescs = {{
         { 0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, pos) },
         { 1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, normal) },
         { 2, 0, VK_FORMAT_R32G32_SFLOAT,    offsetof(Vertex, uv) },
-        { 3, 0, VK_FORMAT_R8G8B8A8_UNORM,   offsetof(Vertex, color) }
+        { 3, 0, VK_FORMAT_R32G32_SFLOAT,    offsetof(Vertex, uv2) },
+        { 4, 0, VK_FORMAT_R8G8B8A8_UNORM,   offsetof(Vertex, color) }
     }};
 
     VkPipelineVertexInputStateCreateInfo vertexInput{};
@@ -895,13 +913,17 @@ void ForwardRenderer::RenderFrame(
             0, nullptr
         );
 
-        // Bind Material Set 2 for testArena (fallback 1x1 white texture)
+        // Bind Material Set 2 for testArena (map material texture or fallback 1x1 white texture)
+        const VkDescriptorSet arenaMaterialSet = (m_arenaMaterialDescriptorSet != VK_NULL_HANDLE)
+            ? m_arenaMaterialDescriptorSet
+            : m_whiteDescriptorSet;
+
         vkCmdBindDescriptorSets(
             cmd,
             VK_PIPELINE_BIND_POINT_GRAPHICS,
             m_graphicsPipelineLayout,
             2, 1,
-            &m_whiteDescriptorSet,
+            &arenaMaterialSet,
             0, nullptr
         );
 
@@ -911,10 +933,10 @@ void ForwardRenderer::RenderFrame(
         std::memcpy(scenePC.viewMatrix, view, sizeof(view));
 
         // Sky ambient fill light
-        scenePC.ambientColor[0] = 0.72f;
-        scenePC.ambientColor[1] = 0.76f;
-        scenePC.ambientColor[2] = 0.85f;
-        scenePC.ambientColor[3] = 4.0f; // Ambient intensity multiplier
+        scenePC.ambientColor[0] = 0.65f;
+        scenePC.ambientColor[1] = 0.70f;
+        scenePC.ambientColor[2] = 0.80f;
+        scenePC.ambientColor[3] = 1.8f; // Ambient intensity multiplier
 
         // Directional Sun Light transformed into View Space
         if (dirLight && dirLight->intensity > 0.001f) {

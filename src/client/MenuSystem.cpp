@@ -1,0 +1,601 @@
+// src/client/MenuSystem.cpp
+//
+// Implementation of in-game tactical settings menu shell and companion tab partials.
+// Uses RmlUi reactive data model binding for tab switching, quit handling, and debug CVars.
+//
+
+#include "MenuSystem.hpp"
+
+#include <cmath>
+#include <format>
+#include <iostream>
+
+namespace client {
+
+namespace {
+
+// ── SDL3 to RmlUi Key & Modifier Translators ─────────────────────────────────
+
+Rml::Input::KeyIdentifier SDLKeyToRml(SDL_Keycode key) noexcept {
+    switch (key) {
+        case SDLK_RETURN:    return Rml::Input::KI_RETURN;
+        case SDLK_KP_ENTER:  return Rml::Input::KI_NUMPADENTER;
+        case SDLK_ESCAPE:    return Rml::Input::KI_ESCAPE;
+        case SDLK_BACKSPACE: return Rml::Input::KI_BACK;
+        case SDLK_DELETE:    return Rml::Input::KI_DELETE;
+        case SDLK_TAB:       return Rml::Input::KI_TAB;
+        case SDLK_SPACE:     return Rml::Input::KI_SPACE;
+        case SDLK_LEFT:      return Rml::Input::KI_LEFT;
+        case SDLK_RIGHT:     return Rml::Input::KI_RIGHT;
+        case SDLK_HOME:      return Rml::Input::KI_HOME;
+        case SDLK_END:       return Rml::Input::KI_END;
+        case SDLK_UP:        return Rml::Input::KI_UP;
+        case SDLK_DOWN:      return Rml::Input::KI_DOWN;
+        case SDLK_PAGEUP:    return Rml::Input::KI_PRIOR;
+        case SDLK_PAGEDOWN:  return Rml::Input::KI_NEXT;
+        case SDLK_INSERT:    return Rml::Input::KI_INSERT;
+
+        // Numbers 0-9
+        case SDLK_0: return Rml::Input::KI_0;
+        case SDLK_1: return Rml::Input::KI_1;
+        case SDLK_2: return Rml::Input::KI_2;
+        case SDLK_3: return Rml::Input::KI_3;
+        case SDLK_4: return Rml::Input::KI_4;
+        case SDLK_5: return Rml::Input::KI_5;
+        case SDLK_6: return Rml::Input::KI_6;
+        case SDLK_7: return Rml::Input::KI_7;
+        case SDLK_8: return Rml::Input::KI_8;
+        case SDLK_9: return Rml::Input::KI_9;
+
+        // Letters A-Z
+        case SDLK_A: return Rml::Input::KI_A;
+        case SDLK_B: return Rml::Input::KI_B;
+        case SDLK_C: return Rml::Input::KI_C;
+        case SDLK_D: return Rml::Input::KI_D;
+        case SDLK_E: return Rml::Input::KI_E;
+        case SDLK_F: return Rml::Input::KI_F;
+        case SDLK_G: return Rml::Input::KI_G;
+        case SDLK_H: return Rml::Input::KI_H;
+        case SDLK_I: return Rml::Input::KI_I;
+        case SDLK_J: return Rml::Input::KI_J;
+        case SDLK_K: return Rml::Input::KI_K;
+        case SDLK_L: return Rml::Input::KI_L;
+        case SDLK_M: return Rml::Input::KI_M;
+        case SDLK_N: return Rml::Input::KI_N;
+        case SDLK_O: return Rml::Input::KI_O;
+        case SDLK_P: return Rml::Input::KI_P;
+        case SDLK_Q: return Rml::Input::KI_Q;
+        case SDLK_R: return Rml::Input::KI_R;
+        case SDLK_S: return Rml::Input::KI_S;
+        case SDLK_T: return Rml::Input::KI_T;
+        case SDLK_U: return Rml::Input::KI_U;
+        case SDLK_V: return Rml::Input::KI_V;
+        case SDLK_W: return Rml::Input::KI_W;
+        case SDLK_X: return Rml::Input::KI_X;
+        case SDLK_Y: return Rml::Input::KI_Y;
+        case SDLK_Z: return Rml::Input::KI_Z;
+
+        // Numpad
+        case SDLK_KP_0: return Rml::Input::KI_NUMPAD0;
+        case SDLK_KP_1: return Rml::Input::KI_NUMPAD1;
+        case SDLK_KP_2: return Rml::Input::KI_NUMPAD2;
+        case SDLK_KP_3: return Rml::Input::KI_NUMPAD3;
+        case SDLK_KP_4: return Rml::Input::KI_NUMPAD4;
+        case SDLK_KP_5: return Rml::Input::KI_NUMPAD5;
+        case SDLK_KP_6: return Rml::Input::KI_NUMPAD6;
+        case SDLK_KP_7: return Rml::Input::KI_NUMPAD7;
+        case SDLK_KP_8: return Rml::Input::KI_NUMPAD8;
+        case SDLK_KP_9: return Rml::Input::KI_NUMPAD9;
+        case SDLK_KP_MULTIPLY: return Rml::Input::KI_MULTIPLY;
+        case SDLK_KP_PLUS:     return Rml::Input::KI_ADD;
+        case SDLK_KP_MINUS:    return Rml::Input::KI_SUBTRACT;
+        case SDLK_KP_PERIOD:   return Rml::Input::KI_DECIMAL;
+        case SDLK_KP_DIVIDE:   return Rml::Input::KI_DIVIDE;
+
+        // Modifiers
+        case SDLK_LSHIFT: return Rml::Input::KI_LSHIFT;
+        case SDLK_RSHIFT: return Rml::Input::KI_RSHIFT;
+        case SDLK_LCTRL:  return Rml::Input::KI_LCONTROL;
+        case SDLK_RCTRL:  return Rml::Input::KI_RCONTROL;
+        case SDLK_LALT:   return Rml::Input::KI_LMENU;
+        case SDLK_RALT:   return Rml::Input::KI_RMENU;
+
+        // Punctuation
+        case SDLK_SEMICOLON:    return Rml::Input::KI_OEM_1;
+        case SDLK_PLUS:         return Rml::Input::KI_OEM_PLUS;
+        case SDLK_COMMA:        return Rml::Input::KI_OEM_COMMA;
+        case SDLK_MINUS:        return Rml::Input::KI_OEM_MINUS;
+        case SDLK_PERIOD:       return Rml::Input::KI_OEM_PERIOD;
+        case SDLK_SLASH:        return Rml::Input::KI_OEM_2;
+        case SDLK_GRAVE:        return Rml::Input::KI_OEM_3;
+        case SDLK_LEFTBRACKET:  return Rml::Input::KI_OEM_4;
+        case SDLK_BACKSLASH:    return Rml::Input::KI_OEM_5;
+        case SDLK_RIGHTBRACKET: return Rml::Input::KI_OEM_6;
+        case SDLK_APOSTROPHE:   return Rml::Input::KI_OEM_7;
+
+        default: return Rml::Input::KI_UNKNOWN;
+    }
+}
+
+int SDLModToRml(SDL_Keymod mod) noexcept {
+    int rmlMod = 0;
+    if (mod & SDL_KMOD_SHIFT) rmlMod |= Rml::Input::KM_SHIFT;
+    if (mod & SDL_KMOD_CTRL)  rmlMod |= Rml::Input::KM_CTRL;
+    if (mod & SDL_KMOD_ALT)   rmlMod |= Rml::Input::KM_ALT;
+    return rmlMod;
+}
+
+} // anonymous namespace
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Lifecycle
+// ─────────────────────────────────────────────────────────────────────────────
+
+MenuSystem::~MenuSystem() noexcept {
+    Shutdown();
+}
+
+Rml::ElementDocument* MenuSystem::LoadDocumentWithFallbacks(const std::string& relPath) noexcept {
+    if (!m_context) return nullptr;
+
+    const std::string searchPaths[] = {
+        relPath,
+        "bin/" + relPath,
+        "../" + relPath,
+        "../../" + relPath
+    };
+
+    for (const auto& path : searchPaths) {
+        Rml::ElementDocument* doc = m_context->LoadDocument(path);
+        if (doc) {
+            LOG_INFO(core::LogCategory::Render, "[MenuSystem] Loaded RML document: {}", path);
+            return doc;
+        }
+    }
+
+    LOG_ERROR(core::LogCategory::Render, "[MenuSystem] Failed to find or load document: {}", relPath);
+    return nullptr;
+}
+
+bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept {
+    if (!sharedContext) {
+        LOG_ERROR(core::LogCategory::Render, "[MenuSystem] Init failed: null sharedContext.");
+        return false;
+    }
+
+    m_context = sharedContext;
+    m_window  = window;
+
+    // 1. Create and bind context-wide DataModel "menu"
+    Rml::DataModelConstructor constructor = m_context->CreateDataModel("menu");
+    if (!constructor) {
+        LOG_ERROR(core::LogCategory::Render, "[MenuSystem] Failed to create RmlUi data model 'menu'!");
+        return false;
+    }
+
+    // Register DebugTabModel struct members
+    if (auto debugHandle = constructor.RegisterStruct<DebugTabModel>()) {
+        debugHandle.RegisterMember("drawHitboxes", &DebugTabModel::drawHitboxes);
+        debugHandle.RegisterMember("showTelemetry", &DebugTabModel::showTelemetry);
+        debugHandle.RegisterMember("showCollision", &DebugTabModel::showCollision);
+        debugHandle.RegisterMember("drawBulletTracer", &DebugTabModel::drawBulletTracer);
+        debugHandle.RegisterMember("drawBulletImpact", &DebugTabModel::drawBulletImpact);
+        debugHandle.RegisterMember("svCheats", &DebugTabModel::svCheats);
+        debugHandle.RegisterMember("fakePing", &DebugTabModel::fakePing);
+        debugHandle.RegisterMember("fakeLoss", &DebugTabModel::fakeLoss);
+    }
+
+    // Bind debug model and current_tab variable
+    constructor.Bind("debug", &m_debugModel);
+    constructor.Bind("current_tab", &m_currentTab);
+
+    // Bind event callbacks for navigation and quit
+    constructor.BindEventCallback("switch_tab", [this]([[maybe_unused]] Rml::DataModelHandle model,
+                                                       [[maybe_unused]] Rml::Event& ev,
+                                                       const Rml::VariantList& args) {
+        if (!args.empty()) {
+            const Rml::String tabName = args[0].Get<Rml::String>();
+            SetTab(tabName);
+        }
+    });
+
+    constructor.BindEventCallback("quit_game", [this]([[maybe_unused]] Rml::DataModelHandle model,
+                                                      [[maybe_unused]] Rml::Event& ev,
+                                                      [[maybe_unused]] const Rml::VariantList& args) {
+        RequestQuit();
+    });
+
+    constructor.BindEventCallback("sync_debug", [this]([[maybe_unused]] Rml::DataModelHandle model,
+                                                       [[maybe_unused]] Rml::Event& ev,
+                                                       [[maybe_unused]] const Rml::VariantList& args) {
+        SyncDebugModelToCVars();
+    });
+
+    m_dataModelHandle = constructor.GetModelHandle();
+
+    // 2. Load the shell document
+    m_shellDoc = LoadDocumentWithFallbacks("assets/ui/menu_shell.rml");
+    if (!m_shellDoc) {
+        LOG_ERROR(core::LogCategory::Render, "[MenuSystem] Critical: Failed to load menu_shell.rml.");
+        return false;
+    }
+
+    // 3. Load all 6 per-tab partial documents once at initialization
+    const std::pair<std::string, std::string> tabDescriptors[] = {
+        {"video",     "assets/ui/menu_video.rml"},
+        {"audio",     "assets/ui/menu_audio.rml"},
+        {"controls",  "assets/ui/menu_controls.rml"},
+        {"crosshair", "assets/ui/menu_crosshair.rml"},
+        {"debug",     "assets/ui/menu_debug.rml"},
+        {"general",   "assets/ui/menu_general.rml"}
+    };
+
+    for (const auto& [name, path] : tabDescriptors) {
+        Rml::ElementDocument* doc = LoadDocumentWithFallbacks(path);
+        if (doc) {
+            doc->Hide();
+            m_tabDocs[name] = doc;
+        } else {
+            LOG_WARN(core::LogCategory::Render, "[MenuSystem] Failed to load partial tab: {}", path);
+        }
+    }
+
+    // 4. Initial state: hidden
+    m_shellDoc->Hide();
+    m_open = false;
+    m_currentTab = "debug";
+
+    LOG_INFO(core::LogCategory::Render, "[MenuSystem] Initialized with 6 tab partials.");
+    return true;
+}
+
+void MenuSystem::Shutdown() noexcept {
+    if (m_open && m_window) {
+        SDL_SetWindowRelativeMouseMode(m_window, true);
+        SDL_HideCursor();
+    }
+
+    for (auto& [name, doc] : m_tabDocs) {
+        if (doc) {
+            doc->Close();
+        }
+    }
+    m_tabDocs.clear();
+
+    if (m_shellDoc) {
+        m_shellDoc->Close();
+        m_shellDoc = nullptr;
+    }
+
+    m_open = false;
+    m_context = nullptr;
+    m_window = nullptr;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Visibility & Tab Switching
+// ─────────────────────────────────────────────────────────────────────────────
+
+void MenuSystem::Show() noexcept {
+    if (!m_shellDoc || m_open) return;
+
+    m_open = true;
+
+    // Release mouse capture for interactive UI navigation
+    if (m_window) {
+        SDL_SetWindowRelativeMouseMode(m_window, false);
+        SDL_ShowCursor();
+    }
+
+    m_shellDoc->Show(Rml::ModalFlag::None, Rml::FocusFlag::Document);
+    SetTab(m_currentTab);
+
+    if (m_currentTab == "debug") {
+        SyncDebugModelFromCVars();
+    }
+
+    LOG_INFO(core::LogCategory::Render, "[MenuSystem] Opened menu shell.");
+}
+
+void MenuSystem::Hide() noexcept {
+    if (!m_open) return;
+
+    m_open = false;
+
+    if (m_shellDoc) {
+        m_shellDoc->Hide();
+    }
+
+    for (auto& [name, doc] : m_tabDocs) {
+        if (doc) {
+            doc->Hide();
+        }
+    }
+
+    // Re-lock mouse relative mode for gameplay
+    if (m_window) {
+        SDL_SetWindowRelativeMouseMode(m_window, true);
+        SDL_HideCursor();
+    }
+
+    LOG_INFO(core::LogCategory::Render, "[MenuSystem] Closed menu shell.");
+}
+
+void MenuSystem::Toggle() noexcept {
+    if (m_open) {
+        Hide();
+    } else {
+        Show();
+    }
+}
+
+void MenuSystem::SetTab(const std::string& tabName) noexcept {
+    m_currentTab = tabName;
+
+    if (m_dataModelHandle) {
+        m_dataModelHandle.DirtyVariable("current_tab");
+    }
+
+    if (!m_open) return;
+
+    for (auto& [name, doc] : m_tabDocs) {
+        if (!doc) continue;
+        if (name == tabName) {
+            doc->Show(Rml::ModalFlag::None, Rml::FocusFlag::Document);
+        } else {
+            doc->Hide();
+        }
+    }
+
+    if (tabName == "debug") {
+        SyncDebugModelFromCVars();
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SDL3 Event Routing
+// ─────────────────────────────────────────────────────────────────────────────
+
+bool MenuSystem::ProcessEvent(const SDL_Event& event) noexcept {
+    // 1. ESC key toggles the menu open/closed
+    if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
+        if (event.key.key == SDLK_ESCAPE) {
+            Toggle();
+            return true; // Consumed: prevent immediate game termination or gameplay firing
+        }
+    }
+
+    // If menu is closed, pass all events through to gameplay input
+    if (!m_open || !m_context) {
+        return false;
+    }
+
+    // 2. While menu is open, route events to RmlUi and suppress gameplay input
+    switch (event.type) {
+        case SDL_EVENT_TEXT_INPUT:
+            m_context->ProcessTextInput(Rml::String(event.text.text));
+            return true;
+
+        case SDL_EVENT_KEY_DOWN: {
+            const Rml::Input::KeyIdentifier rmlKey = SDLKeyToRml(event.key.key);
+            const int rmlMod = SDLModToRml(event.key.mod);
+            m_context->ProcessKeyDown(rmlKey, rmlMod);
+            return true;
+        }
+
+        case SDL_EVENT_KEY_UP: {
+            const Rml::Input::KeyIdentifier rmlKey = SDLKeyToRml(event.key.key);
+            const int rmlMod = SDLModToRml(event.key.mod);
+            m_context->ProcessKeyUp(rmlKey, rmlMod);
+            return true;
+        }
+
+        case SDL_EVENT_MOUSE_MOTION: {
+            const int rmlMod = SDLModToRml(SDL_GetModState());
+            m_context->ProcessMouseMove(static_cast<int>(event.motion.x),
+                                         static_cast<int>(event.motion.y),
+                                         rmlMod);
+            return true;
+        }
+
+        case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+            const int rmlMod = SDLModToRml(SDL_GetModState());
+            int rmlBtn = 0;
+            if (event.button.button == SDL_BUTTON_RIGHT) rmlBtn = 1;
+            else if (event.button.button == SDL_BUTTON_MIDDLE) rmlBtn = 2;
+            m_context->ProcessMouseButtonDown(rmlBtn, rmlMod);
+            return true;
+        }
+
+        case SDL_EVENT_MOUSE_BUTTON_UP: {
+            const int rmlMod = SDLModToRml(SDL_GetModState());
+            int rmlBtn = 0;
+            if (event.button.button == SDL_BUTTON_RIGHT) rmlBtn = 1;
+            else if (event.button.button == SDL_BUTTON_MIDDLE) rmlBtn = 2;
+            m_context->ProcessMouseButtonUp(rmlBtn, rmlMod);
+            return true;
+        }
+
+        case SDL_EVENT_MOUSE_WHEEL: {
+            const int rmlMod = SDLModToRml(SDL_GetModState());
+            m_context->ProcessMouseWheel(-event.wheel.y, rmlMod);
+            return true;
+        }
+
+        case SDL_EVENT_QUIT:
+        case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+            // Never consume quit events so the main loop can immediately shut down
+            return false;
+
+        default:
+            // Consume all other events while menu is open so gameplay doesn't fire
+            return true;
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Per-Frame Update
+// ─────────────────────────────────────────────────────────────────────────────
+
+void MenuSystem::Update() noexcept {
+    // Conditional on menu being open: zero CPU overhead while closed
+    if (!m_open) {
+        return;
+    }
+
+    // Only synchronize Debug tab when it is the active tab
+    if (m_currentTab == "debug") {
+        SyncDebugModelFromCVars();
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Video Tab Implementation
+// Not yet wired to a backing system — UI only, functional wiring is future work.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Audio Tab Implementation
+// Not yet wired to a backing system — UI only, functional wiring is future work.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Controls Tab Implementation
+// Not yet wired to a backing system — UI only, functional wiring is future work.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Crosshair Tab Implementation
+// Not yet wired to a backing system — UI only, functional wiring is future work.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────────────────────
+// General Tab Implementation
+// Not yet wired to a backing system — UI only, functional wiring is future work.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Debug Tab Implementation (Fully Functional Bidirectional CVar Sync)
+// ─────────────────────────────────────────────────────────────────────────────
+
+void MenuSystem::SyncDebugModelFromCVars() noexcept {
+    auto* cvarHitboxes = core::FindCVar("cl_drawhitboxes");
+    auto* cvarTelem    = core::FindCVar("cl_showtelemetry");
+    auto* cvarCol      = core::FindCVar("r_showCollision");
+    auto* cvarTracer   = core::FindCVar("r_drawbullettracer");
+    auto* cvarImpact   = core::FindCVar("r_drawbulletimpact");
+    auto* cvarCheats   = core::FindCVar("sv_cheats");
+    auto* cvarFakePing = core::FindCVar("net_fakeping");
+    auto* cvarFakeLoss = core::FindCVar("net_fakeloss");
+
+    const bool hb = cvarHitboxes ? cvarHitboxes->GetBool() : false;
+    const bool tm = cvarTelem    ? cvarTelem->GetBool()    : true;
+    const bool sc = cvarCol      ? cvarCol->GetBool()      : false;
+    const bool bt = cvarTracer   ? cvarTracer->GetBool()   : true;
+    const bool bi = cvarImpact   ? cvarImpact->GetBool()   : true;
+    const bool ch = cvarCheats   ? cvarCheats->GetBool()   : false;
+    const float fp = cvarFakePing ? cvarFakePing->GetFloat() : 0.0f;
+    const float fl = cvarFakeLoss ? cvarFakeLoss->GetFloat() : 0.0f;
+
+    bool changed = false;
+    if (m_debugModel.drawHitboxes != hb) {
+        m_debugModel.drawHitboxes = hb;
+        changed = true;
+    }
+    if (m_debugModel.showTelemetry != tm) {
+        m_debugModel.showTelemetry = tm;
+        changed = true;
+    }
+    if (m_debugModel.showCollision != sc) {
+        m_debugModel.showCollision = sc;
+        changed = true;
+    }
+    if (m_debugModel.drawBulletTracer != bt) {
+        m_debugModel.drawBulletTracer = bt;
+        changed = true;
+    }
+    if (m_debugModel.drawBulletImpact != bi) {
+        m_debugModel.drawBulletImpact = bi;
+        changed = true;
+    }
+    if (m_debugModel.svCheats != ch) {
+        m_debugModel.svCheats = ch;
+        changed = true;
+    }
+    if (std::abs(m_debugModel.fakePing - fp) > 0.001f) {
+        m_debugModel.fakePing = fp;
+        changed = true;
+    }
+    if (std::abs(m_debugModel.fakeLoss - fl) > 0.001f) {
+        m_debugModel.fakeLoss = fl;
+        changed = true;
+    }
+
+    if (changed && m_dataModelHandle) {
+        m_dataModelHandle.DirtyVariable("debug");
+    }
+}
+
+void MenuSystem::SyncDebugModelToCVars() noexcept {
+    // 1. Sync sv_cheats first so cheat-protected CVars can be updated smoothly
+    if (auto* cvar = core::FindCVar("sv_cheats")) {
+        if (!cvar->SetBool(m_debugModel.svCheats)) {
+            cvar->SetBool(m_debugModel.svCheats, true);
+        }
+    }
+    if (auto* cvar = core::FindCVar("cl_drawhitboxes")) {
+        if (!cvar->SetBool(m_debugModel.drawHitboxes)) {
+            cvar->SetBool(m_debugModel.drawHitboxes, true);
+        }
+    }
+    if (auto* cvar = core::FindCVar("cl_showtelemetry")) {
+        if (!cvar->SetBool(m_debugModel.showTelemetry)) {
+            cvar->SetBool(m_debugModel.showTelemetry, true);
+        }
+    }
+    if (auto* cvar = core::FindCVar("r_showCollision")) {
+        if (!cvar->SetBool(m_debugModel.showCollision)) {
+            cvar->SetBool(m_debugModel.showCollision, true);
+        }
+    }
+    if (auto* cvar = core::FindCVar("r_drawbullettracer")) {
+        if (!cvar->SetBool(m_debugModel.drawBulletTracer)) {
+            cvar->SetBool(m_debugModel.drawBulletTracer, true);
+        }
+    }
+    if (auto* cvar = core::FindCVar("r_drawbulletimpact")) {
+        if (!cvar->SetBool(m_debugModel.drawBulletImpact)) {
+            cvar->SetBool(m_debugModel.drawBulletImpact, true);
+        }
+    }
+    if (auto* cvar = core::FindCVar("net_fakeping")) {
+        if (!cvar->SetFloat(m_debugModel.fakePing)) {
+            cvar->SetFloat(m_debugModel.fakePing, true);
+        }
+    }
+    if (auto* cvar = core::FindCVar("net_fakeloss")) {
+        if (!cvar->SetFloat(m_debugModel.fakeLoss)) {
+            cvar->SetFloat(m_debugModel.fakeLoss, true);
+        }
+    }
+
+    if (m_dataModelHandle) {
+        m_dataModelHandle.DirtyVariable("debug");
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Quit Button Implementation (Clean Application Shutdown)
+// ─────────────────────────────────────────────────────────────────────────────
+
+void MenuSystem::RequestQuit() noexcept {
+    LOG_INFO(core::LogCategory::General, "[MenuSystem] Clean quit requested via menu shell.");
+    m_quitRequested = true;
+
+    // Push standard SDL_EVENT_QUIT to trigger application shutdown
+    SDL_Event quitEvent{};
+    quitEvent.type = SDL_EVENT_QUIT;
+    SDL_PushEvent(&quitEvent);
+}
+
+} // namespace client

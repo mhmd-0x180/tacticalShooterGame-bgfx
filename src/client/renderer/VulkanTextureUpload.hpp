@@ -44,18 +44,39 @@ bool CreateDefaultWhiteTexture(
     VkImageView& outImageView
 ) noexcept;
 
+/// Creates a persistent 1x1 default flat normal (128, 128, 255, 255) texture resource for fallback sampling.
+bool CreateDefaultFlatNormalTexture(
+    VkDevice device,
+    VmaAllocator allocator,
+    VkCommandPool cmdPool,
+    VkQueue queue,
+    VkImage& outImage,
+    VmaAllocation& outAllocation,
+    VkImageView& outImageView
+) noexcept;
+
 /// Creates a standard linear filtering sampler for material albedo textures.
 VkSampler CreateBilinearSampler(
     VkDevice device,
     VkSamplerAddressMode addressMode = VK_SAMPLER_ADDRESS_MODE_REPEAT
 ) noexcept;
 
-/// Creates and updates a single Descriptor Set 2 (Material Set) containing binding 0: uniform sampler2D uAlbedoMap.
+/// Creates and updates a single Descriptor Set 2 (Material Set) containing binding 0: uAlbedoMap, binding 1: uNormalMap.
 VkDescriptorSet CreateMaterialDescriptorSet(
     VkDevice device,
     VkDescriptorPool descriptorPool,
     VkDescriptorSetLayout materialSetLayout,
-    VkImageView imageView,
+    VkImageView albedoImageView,
+    VkImageView normalImageView,
+    VkSampler sampler
+) noexcept;
+
+/// Overload for backward compatibility / diffuse-only callers (binds albedo to binding 0 and normal to binding 1).
+VkDescriptorSet CreateMaterialDescriptorSet(
+    VkDevice device,
+    VkDescriptorPool descriptorPool,
+    VkDescriptorSetLayout materialSetLayout,
+    VkImageView albedoImageView,
     VkSampler sampler
 ) noexcept;
 

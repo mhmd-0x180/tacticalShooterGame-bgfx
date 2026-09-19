@@ -12,10 +12,12 @@ namespace core {
 // 1. Essential Tactical Engine CVars
 // -----------------------------------------------------------------------------
 REGISTER_CVAR(cl_drawhitboxes, false, CVAR_CHEAT, "Toggles rendering of OBB bone capsules");
-REGISTER_CVAR(cl_showpos, false, CVAR_NONE, "Prints position, velocity magnitude, and angles to stdout/overlay");
+REGISTER_CVAR(cl_showtelemetry, true, CVAR_ARCHIVE, "Toggles HUD performance, networking, and coordinate telemetry overlay");
 REGISTER_CVAR(net_fakeping, 0.0f, CVAR_CHEAT, "Delays packet dispatch by N ms in debug builds");
 REGISTER_CVAR(net_fakeloss, 0.0f, CVAR_CHEAT, "Drops X% of incoming/outgoing UDP packets");
-REGISTER_CVAR(r_drawclip, false, CVAR_CHEAT, "Draws static Jolt collision geometry wireframes against loaded map geometry");
+REGISTER_CVAR(r_showCollision, false, CVAR_CHEAT, "Draws static map collision world wireframe geometry");
+REGISTER_CVAR(r_drawbullettracer, true, CVAR_NONE, "Renders gun fire hitscan rays and tracers");
+REGISTER_CVAR(r_drawbulletimpact, true, CVAR_NONE, "Renders bullet impact decals and markers where bullets hit");
 REGISTER_CVAR(sv_cheats, false, CVAR_REPLICATED, "Enables cheat-protected cvars and commands");
 REGISTER_CVAR(r_map_scale, 1.0f, CVAR_ARCHIVE, "Map unit scale multiplier (default 1.0 = native 1:1 metric glTF scale)");
 REGISTER_CVAR(r_map_name, "", CVAR_ARCHIVE, "Specific map filename to load from assets/maps/ (empty = auto-load all)");
@@ -124,7 +126,7 @@ bool CVar::SetBool(bool val, bool fromReplication) noexcept {
     if (IsReplicated() && !fromReplication) {
         ReplicatedCvarChange change{};
         change.nameHash = m_nameHash;
-        std::strncpy(change.name, m_name, sizeof(change.name) - 1);
+        std::snprintf(change.name, sizeof(change.name), "%s", m_name);
         std::strncpy(change.stringValue, strVal, sizeof(change.stringValue) - 1);
         change.type = CVarType::Bool;
         change.value.boolVal = val;
@@ -153,7 +155,7 @@ bool CVar::SetInt(int32_t val, bool fromReplication) noexcept {
     if (IsReplicated() && !fromReplication) {
         ReplicatedCvarChange change{};
         change.nameHash = m_nameHash;
-        std::strncpy(change.name, m_name, sizeof(change.name) - 1);
+        std::snprintf(change.name, sizeof(change.name), "%s", m_name);
         std::strncpy(change.stringValue, strVal.c_str(), sizeof(change.stringValue) - 1);
         change.type = CVarType::Int;
         change.value.intVal = val;
@@ -182,7 +184,7 @@ bool CVar::SetFloat(float val, bool fromReplication) noexcept {
     if (IsReplicated() && !fromReplication) {
         ReplicatedCvarChange change{};
         change.nameHash = m_nameHash;
-        std::strncpy(change.name, m_name, sizeof(change.name) - 1);
+        std::snprintf(change.name, sizeof(change.name), "%s", m_name);
         std::strncpy(change.stringValue, strVal.c_str(), sizeof(change.stringValue) - 1);
         change.type = CVarType::Float;
         change.value.floatVal = val;
@@ -210,7 +212,7 @@ bool CVar::SetString(std::string_view val, bool fromReplication) noexcept {
     if (IsReplicated() && !fromReplication) {
         ReplicatedCvarChange change{};
         change.nameHash = m_nameHash;
-        std::strncpy(change.name, m_name, sizeof(change.name) - 1);
+        std::snprintf(change.name, sizeof(change.name), "%s", m_name);
         std::strncpy(change.stringValue, m_stringBuffers[nextIdx], sizeof(change.stringValue) - 1);
         change.type = CVarType::String;
         CVarRegistry::Instance().QueueReplication(change);

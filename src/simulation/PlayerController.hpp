@@ -23,7 +23,7 @@ namespace MovementConfig {
     inline constexpr float CROUCH_HALF_H    = 0.675f;  // Crouching capsule half-height (1.35m total height)
     inline constexpr float DEADZONE_RATIO   = 0.33f;   // Inaccuracy snaps to zero below 33% max speed
     inline constexpr float BASE_INACCURACY  = 0.001f;  // Pinpoint static spread
-    inline constexpr float RECOIL_DECAY     = 10.0f;   // Recoil recovery rate per second
+    inline constexpr float RECOIL_DECAY     = 5.0f;    // Recoil recovery rate per second (matches WeaponDef.recoilRecoveryRate)
 }
 
 // -----------------------------------------------------------------------------

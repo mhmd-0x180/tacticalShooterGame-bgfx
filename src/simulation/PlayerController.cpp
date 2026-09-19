@@ -318,12 +318,7 @@ PlayerStateHot StepPlayer(
         next.inaccuracy = MovementConfig::BASE_INACCURACY + excess * 0.05f;
     }
 
-    // 9. Recoil Recovery Decay
-    if ((cmd.buttons & ButtonFlags::ATTACK) == 0) {
-        const float decay = std::max(0.0f, 1.0f - MovementConfig::RECOIL_DECAY * dt);
-        next.recoilPitch *= decay;
-        next.recoilYaw   *= decay;
-    }
+    // 9. Recoil recovery decay is handled by simulation::ApplyRecoilRecovery() in WeaponSystem.
 
     return next;
 }

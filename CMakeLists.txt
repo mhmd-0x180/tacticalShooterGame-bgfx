@@ -313,6 +313,7 @@ add_executable(client
     src/client/PerformanceMetrics.cpp
     src/client/ui/TelemetryHUD.cpp
     src/client/ClientConsoleOverlay.cpp
+    src/client/MenuSystem.cpp
     src/client/HudOverlay.cpp
     src/client/renderer/VulkanContext.cpp
     src/client/renderer/VulkanDebug.cpp
@@ -369,7 +370,7 @@ if(WIN32)
 endif()
 
 # Compile Shaders to SPIR-V if glslc or glslangValidator is available
-find_program(GLSLC_EXECUTABLE NAMES glslc glslangValidator HINTS $ENV{VULKAN_SDK}/bin C:/VulkanSDK/*/bin C:/msys64/mingw64/bin)
+find_program(GLSLC_EXECUTABLE NAMES glslc glslangValidator HINTS $ENV{VULKAN_SDK}/bin C:/VulkanSDK/*/bin C:/msys64/mingw64/bin C:/mingw64/bin)
 if(GLSLC_EXECUTABLE)
     add_custom_command(
         OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/shaders/rmlui.vert.spv
@@ -407,7 +408,7 @@ if(GLSLC_EXECUTABLE)
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.frag
         COMMENT "Compiling debug_line.frag to SPIR-V..."
     )
-    add_custom_target(compile_shaders
+    add_custom_target(compile_shaders ALL
         DEPENDS
             ${CMAKE_CURRENT_SOURCE_DIR}/shaders/rmlui.vert.spv
             ${CMAKE_CURRENT_SOURCE_DIR}/shaders/rmlui.frag.spv
@@ -416,6 +417,7 @@ if(GLSLC_EXECUTABLE)
             ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.vert.spv
             ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.frag.spv
     )
+    add_dependencies(client compile_shaders)
 endif()
 
 # Ensure compiled shaders are copied directly next to client.exe in bin/shaders

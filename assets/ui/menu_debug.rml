@@ -1,0 +1,109 @@
+<rml>
+<head>
+    <title>Developer Debug &amp; CVars</title>
+    <link type="text/rcss" href="menu_shell.rcss"/>
+</head>
+<body class="menu-tab-body" data-model="menu">
+    <div class="tab-header">
+        <div class="tab-title tab-title-debug">DEVELOPER DEBUG &amp; NETWORK CVARS</div>
+        <div class="tab-subtitle">Real-time bidirectional synchronization with engine ConsoleVariables.hpp registry</div>
+    </div>
+
+    <!-- Cheat Controls & Permissions -->
+    <div class="settings-section">
+        <div class="section-title">SERVER CHEAT CONTROLS</div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Allow Cheats [sv_cheats]</div>
+                <div class="row-desc">Enables modification of cheat-protected CVars and debugging visualizers</div>
+            </div>
+            <div class="row-control">
+                <input type="checkbox" id="cvar-svcheats" data-checked="debug.svCheats" data-event-change="sync_debug" />
+            </div>
+        </div>
+    </div>
+
+    <!-- Diagnostic Visualizers -->
+    <div class="settings-section">
+        <div class="section-title">DIAGNOSTIC VISUALIZERS &amp; OVERLAYS</div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Show Telemetry Overlay [cl_showtelemetry]</div>
+                <div class="row-desc">Toggles HUD performance (FPS, 1% Low, Frame, CPU/GPU time) and position/velocity diagnostics</div>
+            </div>
+            <div class="row-control">
+                <input type="checkbox" id="cvar-showtelemetry" data-checked="debug.showTelemetry" data-event-change="sync_debug" />
+            </div>
+        </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Draw Hitboxes [cl_drawhitboxes]</div>
+                <div class="row-desc">Renders bone-aligned oriented bounding box (OBB) hitboxes in green/red</div>
+            </div>
+            <div class="row-control">
+                <input type="checkbox" id="cvar-hitboxes" data-checked="debug.drawHitboxes" data-event-change="sync_debug" />
+            </div>
+        </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Draw World Map Collision [r_showCollision]</div>
+                <div class="row-desc">Visualizes static Jolt level collision wireframe mesh triangles</div>
+            </div>
+            <div class="row-control">
+                <input type="checkbox" id="cvar-showcollision" data-checked="debug.showCollision" data-event-change="sync_debug" />
+            </div>
+        </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Draw Gun Fire Rays &amp; Tracers [r_drawbullettracer]</div>
+                <div class="row-desc">Renders 3D colored hitscan bullet trajectory rays when firing</div>
+            </div>
+            <div class="row-control">
+                <input type="checkbox" id="cvar-bullettracer" data-checked="debug.drawBulletTracer" data-event-change="sync_debug" />
+            </div>
+        </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Draw Bullet Impact Decals [r_drawbulletimpact]</div>
+                <div class="row-desc">Renders persistent bullet impact marker rings where shots hit walls</div>
+            </div>
+            <div class="row-control">
+                <input type="checkbox" id="cvar-bulletimpact" data-checked="debug.drawBulletImpact" data-event-change="sync_debug" />
+            </div>
+        </div>
+    </div>
+
+    <!-- Network Simulation Emulators -->
+    <div class="settings-section">
+        <div class="section-title">NETWORK EMULATION &amp; STRESS TESTING</div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Artificial Simulated Ping [net_fakeping]</div>
+                <div class="row-desc">Delays incoming and outgoing GNS network UDP packets by specified latency</div>
+            </div>
+            <div class="row-control">
+                <input type="range" min="0" max="300" step="5" data-value="debug.fakePing" data-event-change="sync_debug" />
+                <span class="control-val">{{ debug.fakePing }} ms</span>
+            </div>
+        </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Artificial Packet Loss [net_fakeloss]</div>
+                <div class="row-desc">Simulates unstable internet by dropping random percentage of tick packets</div>
+            </div>
+            <div class="row-control">
+                <input type="range" min="0" max="100" step="1" data-value="debug.fakeLoss" data-event-change="sync_debug" />
+                <span class="control-val">{{ debug.fakeLoss }} %</span>
+            </div>
+        </div>
+    </div>
+</body>
+</rml>

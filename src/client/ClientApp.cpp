@@ -427,10 +427,6 @@ bool ClientApp::Initialize(const char* title, int width, int height) noexcept {
     m_weaponFeedback.Initialize(simulation::CreateInitialWeaponState(m_currentWeapon));
 
     // 6. Build Geometry and Synchronize Physics & Visual Colliders
-    std::vector<renderer::Vertex> visualVerts;
-    std::vector<uint32_t>         visualIndices;
-    std::vector<float>            physicsVerts;
-    std::vector<uint32_t>         physicsIndices;
 
     // Helper: Finds model file across all common runtime search paths and mirrors to local if needed
     auto resolveAndMirrorMap = [](const std::string& filename) -> std::string {
@@ -461,7 +457,7 @@ bool ClientApp::Initialize(const char* title, int width, int height) noexcept {
     struct MapLoadState {
         std::string filename;
         std::string resolvedPath;
-        core::ImportedMesh meshData;
+        core::ImportedModel model;
         float rawMinX{1e9f}, rawMinY{1e9f}, rawMinZ{1e9f};
         float rawMaxX{-1e9f}, rawMaxY{-1e9f}, rawMaxZ{-1e9f};
         float rawSpanX{0.0f}, rawSpanY{0.0f}, rawSpanZ{0.0f};
@@ -483,21 +479,23 @@ bool ClientApp::Initialize(const char* title, int width, int height) noexcept {
             return;
         }
 
-        state.meshData = core::ImportGltfMeshAll(state.resolvedPath);
-        if (!state.meshData.success || state.meshData.vertices.empty()) {
-            LOG_ERROR(core::LogCategory::Resource, "ClientApp: Failed to import map '{}': {}", state.resolvedPath, state.meshData.errorMessage);
+        state.model = core::ImportGltfModel(state.resolvedPath);
+        if (!state.model.success || state.model.submeshes.empty()) {
+            LOG_ERROR(core::LogCategory::Resource, "ClientApp: Failed to import map '{}': {}", state.resolvedPath, state.model.errorMessage);
             return;
         }
 
-        for (const auto& v : state.meshData.vertices) {
-            state.rawMinX = std::min(state.rawMinX, v.pos[0]);
-            state.rawMinY = std::min(state.rawMinY, v.pos[1]);
-            state.rawMinZ = std::min(state.rawMinZ, v.pos[2]);
-            state.rawMaxX = std::max(state.rawMaxX, v.pos[0]);
-            state.rawMaxY = std::max(state.rawMaxY, v.pos[1]);
-            state.rawMaxZ = std::max(state.rawMaxZ, v.pos[2]);
-            if (v.color != 0xFFFFFFFFu && v.color != 0) {
-                state.hasColors = true;
+        for (const auto& sub : state.model.submeshes) {
+            for (const auto& v : sub.vertices) {
+                state.rawMinX = std::min(state.rawMinX, v.pos[0]);
+                state.rawMinY = std::min(state.rawMinY, v.pos[1]);
+                state.rawMinZ = std::min(state.rawMinZ, v.pos[2]);
+                state.rawMaxX = std::max(state.rawMaxX, v.pos[0]);
+                state.rawMaxY = std::max(state.rawMaxY, v.pos[1]);
+                state.rawMaxZ = std::max(state.rawMaxZ, v.pos[2]);
+                if (v.color != 0xFFFFFFFFu && v.color != 0) {
+                    state.hasColors = true;
+                }
             }
         }
 
@@ -506,7 +504,6 @@ bool ClientApp::Initialize(const char* title, int width, int height) noexcept {
         state.rawSpanZ = state.rawMaxZ - state.rawMinZ;
 
         // Pure 1:1 Metric Map Import: Maps are authored in glTF standard meters.
-        // No artificial scaling multipliers are applied (scaleFactor = 1.0f).
         state.scaleFactor = 1.0f;
         // Ground alignment: if buildings have floor at Z=0, clamp subterranean collision bounds
         state.groundZ = (state.rawMinZ < -0.1f) ? 0.0f : state.rawMinZ;
@@ -518,8 +515,8 @@ bool ClientApp::Initialize(const char* title, int width, int height) noexcept {
 
         LOG_INFO(
             core::LogCategory::Resource,
-            "ClientApp: Imported map '{}' (dimensions: {:.2f}m x {:.2f}m x {:.2f}m at 1:1 metric scale)",
-            state.filename, state.scaledSpanX, state.scaledSpanY, state.scaledSpanZ
+            "ClientApp: Imported map '{}' ({} submeshes, dimensions: {:.2f}m x {:.2f}m x {:.2f}m at 1:1 metric scale)",
+            state.filename, state.model.submeshes.size(), state.scaledSpanX, state.scaledSpanY, state.scaledSpanZ
         );
     };
 
@@ -541,68 +538,134 @@ bool ClientApp::Initialize(const char* title, int width, int height) noexcept {
         mapIndustrial.worldOffsetY = 0.0f;
     }
 
-    auto appendMapGeometry = [&](const MapLoadState& state) {
+    std::vector<float> physicsVerts;
+    std::vector<uint32_t> physicsIndices;
+
+    auto buildMapSubmeshes = [&](const MapLoadState& state) {
         if (!state.loaded) return;
 
         const float centerRawX = (state.rawMinX + state.rawMaxX) * 0.5f;
         const float centerRawY = (state.rawMinY + state.rawMaxY) * 0.5f;
 
-        const uint32_t baseVertex = static_cast<uint32_t>(visualVerts.size());
-        const uint32_t physBase   = static_cast<uint32_t>(physicsVerts.size() / 3);
+        for (const auto& submesh : state.model.submeshes) {
+            if (submesh.vertices.empty() || submesh.indices.empty()) continue;
 
-        visualVerts.reserve(visualVerts.size() + state.meshData.vertices.size());
-        physicsVerts.reserve(physicsVerts.size() + state.meshData.vertices.size() * 3);
+            const uint32_t physBase = static_cast<uint32_t>(physicsVerts.size() / 3);
+            std::vector<renderer::Vertex> submeshVerts;
+            submeshVerts.reserve(submesh.vertices.size());
 
-        for (const auto& v : state.meshData.vertices) {
-            renderer::Vertex rv{};
-            rv.pos[0]    = (v.pos[0] - centerRawX) * state.scaleFactor + state.worldOffsetX;
-            rv.pos[1]    = (v.pos[1] - centerRawY) * state.scaleFactor + state.worldOffsetY;
-            rv.pos[2]    = std::max(0.0f, (v.pos[2] - state.groundZ) * state.scaleFactor); // firmly on ground at Z >= 0
-            rv.normal[0] = v.normal[0];
-            rv.normal[1] = v.normal[1];
-            rv.normal[2] = v.normal[2];
-            rv.uv[0]     = v.uv[0];
-            rv.uv[1]     = v.uv[1];
+            for (const auto& v : submesh.vertices) {
+                renderer::Vertex rv{};
+                rv.pos[0]    = (v.pos[0] - centerRawX) * state.scaleFactor + state.worldOffsetX;
+                rv.pos[1]    = (v.pos[1] - centerRawY) * state.scaleFactor + state.worldOffsetY;
+                rv.pos[2]    = std::max(0.0f, (v.pos[2] - state.groundZ) * state.scaleFactor);
+                rv.normal[0] = v.normal[0];
+                rv.normal[1] = v.normal[1];
+                rv.normal[2] = v.normal[2];
+                rv.uv[0]     = v.uv[0];
+                rv.uv[1]     = v.uv[1];
+                rv.uv2[0]    = v.uv2[0];
+                rv.uv2[1]    = v.uv2[1];
 
-            uint32_t c = v.color;
-            if (c == 0xFFFFFFFFu || c == 0) {
-                const float nz = v.normal[2];
-                const float ny = v.normal[1];
-                const float nx = v.normal[0];
+                uint32_t c = v.color;
+                // For untextured geometry without vertex colors and without normal maps, apply procedural floor/roof/wall shading
+                if (submesh.texturePixels.empty() && submesh.normalTexturePixels.empty() && (c == 0xFFFFFFFFu || c == 0)) {
+                    const float nz = v.normal[2];
+                    const float ny = v.normal[1];
+                    const float nx = v.normal[0];
 
-                if (nz > 0.6f) {
-                    const int tile = (static_cast<int>(std::floor(rv.pos[0] / 2.0f)) +
-                                      static_cast<int>(std::floor(rv.pos[1] / 2.0f))) & 1;
-                    c = tile ? renderer::PackRGBA(75, 80, 88) : renderer::PackRGBA(65, 70, 78);
-                } else if (nz < -0.6f) {
-                    c = renderer::PackRGBA(40, 44, 50);
-                } else if (std::abs(ny) > std::abs(nx)) {
-                    const uint8_t s = (ny > 0.0f) ? 140 : 120;
-                    c = renderer::PackRGBA(s + 15, s - 10, s - 15);
-                } else {
-                    const uint8_t s = (nx > 0.0f) ? 130 : 110;
-                    c = renderer::PackRGBA(s - 10, s, s + 15);
+                    if (nz > 0.6f) {
+                        const int tile = (static_cast<int>(std::floor(rv.pos[0] / 2.0f)) +
+                                          static_cast<int>(std::floor(rv.pos[1] / 2.0f))) & 1;
+                        c = tile ? renderer::PackRGBA(75, 80, 88) : renderer::PackRGBA(65, 70, 78);
+                    } else if (nz < -0.6f) {
+                        c = renderer::PackRGBA(40, 44, 50);
+                    } else if (std::abs(ny) > std::abs(nx)) {
+                        const uint8_t s = (ny > 0.0f) ? 140 : 120;
+                        c = renderer::PackRGBA(s + 15, s - 10, s - 15);
+                    } else {
+                        const uint8_t s = (nx > 0.0f) ? 130 : 110;
+                        c = renderer::PackRGBA(s - 10, s, s + 15);
+                    }
+                }
+                rv.color = c;
+                submeshVerts.push_back(rv);
+
+                physicsVerts.push_back(rv.pos[0]);
+                physicsVerts.push_back(rv.pos[1]);
+                physicsVerts.push_back(rv.pos[2]);
+            }
+
+            for (uint32_t idx : submesh.indices) {
+                physicsIndices.push_back(physBase + idx);
+            }
+
+            MapSubmeshRender renderSub{};
+            renderSub.mesh.Upload(
+                m_vulkanContext.GetAllocator(),
+                m_vulkanContext.GetDevice(),
+                m_vulkanContext.GetGraphicsQueue(),
+                m_commandPool,
+                submeshVerts.data(),
+                submeshVerts.size(),
+                submesh.indices.data(),
+                submesh.indices.size()
+            );
+
+            VkImageView albedoView = m_forwardRenderer.GetDefaultWhiteImageView();
+            if (!submesh.texturePixels.empty()) {
+                if (renderer::UploadTextureRGBA8(
+                        m_vulkanContext.GetDevice(),
+                        m_vulkanContext.GetAllocator(),
+                        m_commandPool,
+                        m_vulkanContext.GetGraphicsQueue(),
+                        submesh.texturePixels.data(),
+                        submesh.textureWidth,
+                        submesh.textureHeight,
+                        renderSub.textureImage,
+                        renderSub.textureAllocation,
+                        renderSub.textureView)) {
+                    albedoView = renderSub.textureView;
                 }
             }
-            rv.color = c;
-            visualVerts.push_back(rv);
 
-            physicsVerts.push_back(rv.pos[0]);
-            physicsVerts.push_back(rv.pos[1]);
-            physicsVerts.push_back(rv.pos[2]);
-        }
+            VkImageView normView = m_forwardRenderer.GetDefaultFlatNormalImageView();
+            if (!submesh.normalTexturePixels.empty()) {
+                if (renderer::UploadTextureRGBA8(
+                        m_vulkanContext.GetDevice(),
+                        m_vulkanContext.GetAllocator(),
+                        m_commandPool,
+                        m_vulkanContext.GetGraphicsQueue(),
+                        submesh.normalTexturePixels.data(),
+                        submesh.normalTextureWidth,
+                        submesh.normalTextureHeight,
+                        renderSub.normalImage,
+                        renderSub.normalAllocation,
+                        renderSub.normalView)) {
+                    normView = renderSub.normalView;
+                }
+            }
 
-        visualIndices.reserve(visualIndices.size() + state.meshData.indices.size());
-        physicsIndices.reserve(physicsIndices.size() + state.meshData.indices.size());
+            if (albedoView != m_forwardRenderer.GetDefaultWhiteImageView() ||
+                normView != m_forwardRenderer.GetDefaultFlatNormalImageView()) {
+                renderSub.descriptorSet = renderer::CreateMaterialDescriptorSet(
+                    m_vulkanContext.GetDevice(),
+                    m_forwardRenderer.GetDescriptorPool(),
+                    m_forwardRenderer.GetMaterialDescriptorSetLayout(),
+                    albedoView,
+                    normView,
+                    m_forwardRenderer.GetMaterialSampler()
+                );
+            } else {
+                renderSub.descriptorSet = m_forwardRenderer.GetDefaultWhiteDescriptorSet();
+            }
 
-        for (uint32_t idx : state.meshData.indices) {
-            visualIndices.push_back(baseVertex + idx);
-            physicsIndices.push_back(physBase + idx);
+            m_mapSubmeshes.push_back(std::move(renderSub));
         }
     };
 
-    appendMapGeometry(mapTest);
-    appendMapGeometry(mapIndustrial);
+    buildMapSubmeshes(mapTest);
+    buildMapSubmeshes(mapIndustrial);
 
     m_hasTestMap       = mapTest.loaded;
     m_hasIndustrialMap = mapIndustrial.loaded;
@@ -637,29 +700,46 @@ bool ClientApp::Initialize(const char* title, int width, int height) noexcept {
 
         LOG_INFO(
             core::LogCategory::Resource,
-            "ClientApp: Dual map layout assembled. TestMap: [{}], IndustrialZone: [{}]. Combined HalfSpanY: {:.0f}, MaxHeight: {:.0f}",
+            "ClientApp: Dual map layout assembled with {} rendered submeshes. TestMap: [{}], IndustrialZone: [{}]. Combined HalfSpanY: {:.0f}, MaxHeight: {:.0f}",
+            m_mapSubmeshes.size(),
             mapTest.loaded ? "LOADED" : "NOT FOUND",
             mapIndustrial.loaded ? "LOADED" : "NOT FOUND",
             m_mapHalfSpanY, maxHeight
         );
     } else {
         LOG_INFO(core::LogCategory::Resource, "ClientApp: No map files found, loading fallback greybox arena");
-        BuildArenaGeometry(visualVerts, visualIndices, physicsVerts, physicsIndices);
+        std::vector<renderer::Vertex> arenaVisualVerts;
+        std::vector<uint32_t> arenaVisualIndices;
+        BuildArenaGeometry(arenaVisualVerts, arenaVisualIndices, physicsVerts, physicsIndices);
+        MapSubmeshRender fallbackArena{};
+        fallbackArena.mesh.Upload(
+            m_vulkanContext.GetAllocator(),
+            m_vulkanContext.GetDevice(),
+            m_vulkanContext.GetGraphicsQueue(),
+            m_commandPool,
+            arenaVisualVerts.data(),
+            arenaVisualVerts.size(),
+            arenaVisualIndices.data(),
+            arenaVisualIndices.size()
+        );
+        fallbackArena.descriptorSet = m_forwardRenderer.GetDefaultWhiteDescriptorSet();
+        m_mapSubmeshes.push_back(std::move(fallbackArena));
     }
 
     // Always append the expansive testing ground with grid lines underneath (spanning 2,000 x 2,000 meters at Z = 0)
-    BuildTestingGroundGrid(visualVerts, visualIndices, physicsVerts, physicsIndices, 250.0f, 5.0f, 0.0f, 1000.0f);
+    std::vector<renderer::Vertex> gridVisualVerts;
+    std::vector<uint32_t> gridVisualIndices;
+    BuildTestingGroundGrid(gridVisualVerts, gridVisualIndices, physicsVerts, physicsIndices, 250.0f, 5.0f, 0.0f, 1000.0f);
 
-    // Upload to GPU mesh buffer
-    m_arenaMesh.Upload(
+    m_groundGridMesh.Upload(
         m_vulkanContext.GetAllocator(),
         m_vulkanContext.GetDevice(),
         m_vulkanContext.GetGraphicsQueue(),
         m_commandPool,
-        visualVerts.data(),
-        visualVerts.size(),
-        visualIndices.data(),
-        visualIndices.size()
+        gridVisualVerts.data(),
+        gridVisualVerts.size(),
+        gridVisualIndices.data(),
+        gridVisualIndices.size()
     );
 
     // Upload static triangle mesh to Jolt Physics
@@ -725,6 +805,8 @@ bool ClientApp::Initialize(const char* title, int width, int height) noexcept {
 
                 gv.uv[0]     = v.uv[0];
                 gv.uv[1]     = v.uv[1];
+                gv.uv2[0]    = v.uv2[0];
+                gv.uv2[1]    = v.uv2[1];
 
                 // Pure white vertex color modulates 100% with hardware-sampled diffuse texture
                 gv.color     = renderer::PackRGBA(255, 255, 255, 255);
@@ -847,6 +929,8 @@ bool ClientApp::Initialize(const char* title, int width, int height) noexcept {
                     cv.normal[2] = v.normal[2];
                     cv.uv[0]     = v.uv[0];
                     cv.uv[1]     = v.uv[1];
+                    cv.uv2[0]    = v.uv2[0];
+                    cv.uv2[1]    = v.uv2[1];
                     cv.color     = (v.color != 0xFFFFFFFFu && v.color != 0) ? v.color : renderer::PackRGBA(200, 200, 200, 255);
                     charVerts.push_back(cv);
                 }
@@ -1018,6 +1102,7 @@ bool ClientApp::Initialize(const char* title, int width, int height) noexcept {
         if (m_rmlContext) {
             m_telemetryHUD.Initialize(m_rmlContext, "assets/ui/perf_metrics.rml");
             m_consoleOverlay.Init(m_rmlContext, m_window, "assets/ui/console.rml");
+            m_menuSystem.Init(m_rmlContext, m_window);
             m_hudOverlay.Init(m_rmlContext, "assets/ui/hud.rml");
             m_telemetryCollector.GetMetricsMutable().frame.fpsLimit = m_fpsLimit;
             m_telemetryHUD.Update(m_telemetryCollector.GetMetrics());
@@ -1074,6 +1159,7 @@ void ClientApp::Shutdown() noexcept {
     // 1. Close all RmlUi documents before destroying the context
     m_hudOverlay.Shutdown();
     m_consoleOverlay.Shutdown();
+    m_menuSystem.Shutdown();
     m_telemetryHUD.Shutdown();
 
     // 2. Remove the RmlUi context and shutdown RmlUi subsystems
@@ -1088,6 +1174,29 @@ void ClientApp::Shutdown() noexcept {
     m_gpuProfiler.Shutdown();
 
     // 4. Destroy Meshes, Textures, and Weapon Assets
+    for (auto& sub : m_mapSubmeshes) {
+        sub.mesh.Destroy();
+        if (sub.textureView != VK_NULL_HANDLE) {
+            vkDestroyImageView(m_vulkanContext.GetDevice(), sub.textureView, nullptr);
+            sub.textureView = VK_NULL_HANDLE;
+        }
+        if (sub.textureImage != VK_NULL_HANDLE) {
+            vmaDestroyImage(m_vulkanContext.GetAllocator(), sub.textureImage, sub.textureAllocation);
+            sub.textureImage = VK_NULL_HANDLE;
+            sub.textureAllocation = VK_NULL_HANDLE;
+        }
+        if (sub.normalView != VK_NULL_HANDLE) {
+            vkDestroyImageView(m_vulkanContext.GetDevice(), sub.normalView, nullptr);
+            sub.normalView = VK_NULL_HANDLE;
+        }
+        if (sub.normalImage != VK_NULL_HANDLE) {
+            vmaDestroyImage(m_vulkanContext.GetAllocator(), sub.normalImage, sub.normalAllocation);
+            sub.normalImage = VK_NULL_HANDLE;
+            sub.normalAllocation = VK_NULL_HANDLE;
+        }
+    }
+    m_mapSubmeshes.clear();
+    m_groundGridMesh.Destroy();
     m_arenaMesh.Destroy();
     m_weaponMesh.Destroy();
     m_characterMesh.Destroy();
@@ -1138,24 +1247,36 @@ void ClientApp::ProcessInput(float dt) noexcept {
     //    skip all gameplay processing for that event.
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
+        if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            m_running = false;
+            break;
+        }
+
         // Always let the overlay see the event first
         const bool consumed = m_consoleOverlay.ProcessEvent(event);
         if (consumed) continue;
 
+        // Route through settings menu shell
+        const bool menuConsumed = m_menuSystem.ProcessEvent(event);
+        if (m_menuSystem.ShouldQuit()) {
+            m_running = false;
+            break;
+        }
+        if (menuConsumed) continue;
+
         switch (event.type) {
             case SDL_EVENT_QUIT:
+            case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
                 m_running = false;
                 break;
             case SDL_EVENT_KEY_DOWN:
-                if (event.key.key == SDLK_ESCAPE) {
-                    m_running = false;
-                } else if (!event.key.repeat && (event.key.key == SDLK_F3 || event.key.key == SDLK_F1)) {
+                if (!event.key.repeat && (event.key.key == SDLK_F3 || event.key.key == SDLK_F1)) {
                     ToggleFpsLock();
                 } else if (!event.key.repeat && (event.key.key == SDLK_V || event.key.key == SDLK_F4)) {
                     ToggleFreeCam();
                 } else if (!event.key.repeat && (event.key.key == SDLK_H || event.key.key == SDLK_F5)) {
                     TeleportToMapCenter();
-                } else if (!event.key.repeat && !m_consoleOverlay.IsOpen()) {
+                } else if (!event.key.repeat && !m_consoleOverlay.IsOpen() && !m_menuSystem.IsOpen()) {
                     if (event.key.key == SDLK_SPACE)                             m_latchedButtons |= simulation::ButtonFlags::JUMP;
                     if (event.key.key == SDLK_R)                                 m_latchedButtons |= simulation::ButtonFlags::RELOAD;
                     if (event.key.key == SDLK_E)                                 m_latchedButtons |= simulation::ButtonFlags::USE;
@@ -1164,7 +1285,7 @@ void ClientApp::ProcessInput(float dt) noexcept {
                 }
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
-                if (!m_consoleOverlay.IsOpen()) {
+                if (!m_consoleOverlay.IsOpen() && !m_menuSystem.IsOpen()) {
                     if (event.button.button == SDL_BUTTON_LEFT)  m_latchedButtons |= simulation::ButtonFlags::ATTACK;
                     if (event.button.button == SDL_BUTTON_RIGHT) m_latchedButtons |= simulation::ButtonFlags::SECONDARY;
                 }
@@ -1191,13 +1312,18 @@ void ClientApp::ProcessInput(float dt) noexcept {
         }
     }
 
+    if (m_menuSystem.ShouldQuit()) {
+        m_running = false;
+        return;
+    }
+
     // 2. Sample raw hardware mouse delta
     //    Consume the delta every frame to avoid "snap" on console close,
     //    but only apply it to the camera when the console is closed.
     float mouseX = 0.0f, mouseY = 0.0f;
     SDL_GetRelativeMouseState(&mouseX, &mouseY);
 
-    if (!m_consoleOverlay.IsOpen()) {
+    if (!m_consoleOverlay.IsOpen() && !m_menuSystem.IsOpen()) {
         m_cameraYaw   -= mouseX * m_mouseSensitivity;
         m_cameraPitch -= mouseY * m_mouseSensitivity;
 
@@ -1294,7 +1420,7 @@ void ClientApp::UpdateSimulation(float frameTime) noexcept {
         int moveRight = 0;
         uint8_t buttons = m_latchedButtons; // Start with edge-latched tap events accumulated across frames
 
-        if (!m_consoleOverlay.IsOpen()) {
+        if (!m_consoleOverlay.IsOpen() && !m_menuSystem.IsOpen()) {
             const bool* keys = SDL_GetKeyboardState(nullptr);
             if (keys) {
                 if (keys[SDL_SCANCODE_W]) moveFwd   += 127;
@@ -1330,10 +1456,7 @@ void ClientApp::UpdateSimulation(float frameTime) noexcept {
         m_currentCmd.moveRight      = static_cast<int8_t>(std::clamp(moveRight, -127, 127));
         m_currentCmd._padding       = 0;
 
-        // 3. Ease visible camera recoil offset back to zero for this tick
-        simulation::ApplyRecoilRecovery(m_currentState, m_currentWeapon, simulation::TICK_DELTA);
-
-        // 4. Advance local weapon prediction & feedback (Vandal / Phantom recoil kick, hitscan rays, and state machine)
+        // 3. Advance local weapon prediction & feedback (Vandal / Phantom recoil kick, hitscan rays, and state machine)
         const simulation::FireResult fireRes = m_weaponFeedback.PredictTick(
             m_currentCmd,
             m_currentState,
@@ -1347,6 +1470,17 @@ void ClientApp::UpdateSimulation(float frameTime) noexcept {
             m_currentState.recoilYaw   += fireRes.recoilYawDelta;
         }
 
+        // 4. Ease visible camera recoil offset back to zero (gated by per-weapon grace delay).
+        //    Runs AFTER PredictTick so lastFireTick is already updated for this tick,
+        //    which means decay is always suppressed on any tick where a shot fired.
+        simulation::ApplyRecoilRecovery(
+            m_currentState,
+            m_weaponFeedback.GetLocalState(),
+            m_currentWeapon,
+            m_clientTick,
+            simulation::TICK_DELTA
+        );
+
         // Keep m_currentState.viewAngles updated with pure mouse view angles
         m_currentState.viewAngles = simulation::Vec2{m_cameraPitch, m_cameraYaw};
 
@@ -1355,7 +1489,18 @@ void ClientApp::UpdateSimulation(float frameTime) noexcept {
         if (m_networkClient.IsConnected()) {
             // Stream UserCommand via live 128 Hz GNS connection (redundant multi-packet)
             m_networkClient.SendTickInput(m_currentCmd);
+
+            // Save client-predicted recoil before prediction engine overwrites m_currentState.
+            // The server doesn't simulate weapons, so its authoritative recoil is always 0;
+            // recoil is purely client-predicted via WeaponFeedback / ApplyRecoilRecovery.
+            const float savedRecoilPitch = m_currentState.recoilPitch;
+            const float savedRecoilYaw   = m_currentState.recoilYaw;
+
             m_currentState = m_networkClient.PredictLocalTick(m_currentCmd);
+
+            // Restore client-predicted recoil (server doesn't know about weapon state)
+            m_currentState.recoilPitch = savedRecoilPitch;
+            m_currentState.recoilYaw   = savedRecoilYaw;
         } else {
             // Advance local kinematic physics with Jolt swept capsule collision & step-up
             m_currentState = simulation::StepPlayer(
@@ -1372,7 +1517,12 @@ void ClientApp::UpdateSimulation(float frameTime) noexcept {
     }
 
     if (m_networkClient.IsConnected()) {
+        // Preserve client-predicted recoil across reconciled state adoption
+        const float savedRecoilPitch = m_currentState.recoilPitch;
+        const float savedRecoilYaw   = m_currentState.recoilYaw;
         m_currentState = m_networkClient.GetPredictedState();
+        m_currentState.recoilPitch = savedRecoilPitch;
+        m_currentState.recoilYaw   = savedRecoilYaw;
     }
 
     // Discard any residual lag backlog to prevent spiral of death
@@ -1454,8 +1604,12 @@ void ClientApp::Render(float renderAlpha) noexcept {
     const float renderRecoilPitch = std::lerp(m_previousState.recoilPitch, m_currentState.recoilPitch, renderAlpha);
     const float renderRecoilYaw   = std::lerp(m_previousState.recoilYaw,   m_currentState.recoilYaw,   renderAlpha);
 
-    const float effectivePitch = std::clamp(m_cameraPitch + renderRecoilPitch, -89.0f, 89.0f);
-    const float effectiveYaw   = m_cameraYaw + renderRecoilYaw;
+    // CS / Valorant style camera punch attenuation:
+    // Bullets and weapon trajectory follow 100% of the full heavy recoil spray pattern,
+    // while camera view punch is smoothly scaled (30%) to eliminate jarring jitter and screen shaking.
+    constexpr float CAMERA_PUNCH_SCALE = 0.30f;
+    const float effectivePitch = std::clamp(m_cameraPitch + renderRecoilPitch * CAMERA_PUNCH_SCALE, -89.0f, 89.0f);
+    const float effectiveYaw   = m_cameraYaw + renderRecoilYaw * CAMERA_PUNCH_SCALE;
 
     renderer::Camera cam;
     cam.position   = simulation::Vec3{renderPos.x, renderPos.y, renderPos.z + eyeHeight};
@@ -1489,12 +1643,73 @@ void ClientApp::Render(float renderAlpha) noexcept {
         cmd,
         imageIndex,
         cam,
-        m_arenaMesh,
+        m_groundGridMesh,
         m_sceneLights.data(),
         static_cast<uint32_t>(m_sceneLights.size()),
         &m_dirLight,
         [&](VkCommandBuffer vkCmd, const float viewProj[16]) {
-            // Draw character meshes for test preview at (0,0,0) and all active remote entities (bots / other players)
+            // 1. Draw all multi-material map submeshes (trees, buildings, roads, props)
+            for (const auto& submesh : m_mapSubmeshes) {
+                if (!submesh.mesh.IsValid()) continue;
+
+                vkCmdBindDescriptorSets(
+                    vkCmd,
+                    VK_PIPELINE_BIND_POINT_GRAPHICS,
+                    m_forwardRenderer.GetGraphicsPipelineLayout(),
+                    2, 1,
+                    &submesh.descriptorSet,
+                    0, nullptr
+                );
+
+                renderer::ScenePushConstants submeshPC{};
+                std::memcpy(submeshPC.viewProjMatrix, viewProj, sizeof(submeshPC.viewProjMatrix));
+                std::fill_n(submeshPC.modelMatrix, 16, 0.0f);
+                submeshPC.modelMatrix[0] = 1.0f; submeshPC.modelMatrix[5] = 1.0f;
+                submeshPC.modelMatrix[10] = 1.0f; submeshPC.modelMatrix[15] = 1.0f;
+
+                float viewMat[16], projMat[16], vpMat[16];
+                cam.ComputeMatrices(viewMat, projMat, vpMat);
+                std::memcpy(submeshPC.viewMatrix, viewMat, sizeof(submeshPC.viewMatrix));
+
+                submeshPC.ambientColor[0] = 0.65f;
+                submeshPC.ambientColor[1] = 0.70f;
+                submeshPC.ambientColor[2] = 0.80f;
+                submeshPC.ambientColor[3] = 1.8f;
+
+                if (m_dirLight.intensity > 0.001f) {
+                    const simulation::Vec3 sunWorld = m_dirLight.direction.Normalized();
+                    const float sunVx = viewMat[0] * sunWorld.x + viewMat[4] * sunWorld.y + viewMat[8]  * sunWorld.z;
+                    const float sunVy = viewMat[1] * sunWorld.x + viewMat[5] * sunWorld.y + viewMat[9]  * sunWorld.z;
+                    const float sunVz = viewMat[2] * sunWorld.x + viewMat[6] * sunWorld.y + viewMat[10] * sunWorld.z;
+                    const simulation::Vec3 sunView = simulation::Vec3{sunVx, sunVy, sunVz}.Normalized();
+                    submeshPC.sunDirection[0] = sunView.x;
+                    submeshPC.sunDirection[1] = sunView.y;
+                    submeshPC.sunDirection[2] = sunView.z;
+                    submeshPC.sunDirection[3] = m_dirLight.intensity;
+                    submeshPC.sunColor[0] = m_dirLight.color.x;
+                    submeshPC.sunColor[1] = m_dirLight.color.y;
+                    submeshPC.sunColor[2] = m_dirLight.color.z;
+                    submeshPC.sunColor[3] = m_dirLight.specularFactor;
+                }
+                submeshPC.zNear = cam.zNear;
+                submeshPC.zFar  = cam.zFar;
+                submeshPC.gridDimPackedX = m_forwardRenderer.GetClusteredLighting().GetGridDimX() |
+                                         (m_forwardRenderer.GetClusteredLighting().GetGridDimY() << 16u);
+                submeshPC.gridDimPackedZ = m_forwardRenderer.GetClusteredLighting().GetGridDimZ();
+
+                vkCmdPushConstants(
+                    vkCmd,
+                    m_forwardRenderer.GetGraphicsPipelineLayout(),
+                    VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                    0,
+                    sizeof(renderer::ScenePushConstants),
+                    &submeshPC
+                );
+
+                submesh.mesh.Draw(vkCmd);
+            }
+
+            // 2. Draw character meshes for test preview at (0,0,0) and all active remote entities (bots / other players)
             if (m_characterMesh.IsValid()) {
                 auto DrawCharacterInstance = [&](float posX, float posY, float posZ, float yawDeg) {
                     constexpr float DEG2RAD = 3.14159265358979323846f / 180.0f;
@@ -1823,7 +2038,11 @@ void ClientApp::Run() noexcept {
 
         // 3. Throttle visual HUD updates to 10 Hz (10 times per second / 100 ms interval)
         m_hudUpdateTimer += frameTime;
-        if (m_hudUpdateTimer >= HUD_UPDATE_INTERVAL) {
+        const bool showTelemetry = core::cl_showtelemetry.GetBool();
+        if (m_telemetryHUD.IsVisible() != showTelemetry) {
+            m_telemetryHUD.SetVisible(showTelemetry);
+        }
+        if (showTelemetry && m_hudUpdateTimer >= HUD_UPDATE_INTERVAL) {
             m_hudUpdateTimer = 0.0f;
             m_telemetryHUD.Update(m_telemetryCollector.GetMetrics());
             m_telemetryHUD.UpdateNavigation(
@@ -1835,8 +2054,9 @@ void ClientApp::Run() noexcept {
             );
         }
 
-        // Update local gameplay HUD overlay
-        m_hudOverlay.SetConsoleOpen(m_consoleOverlay.IsOpen());
+        // Update local gameplay HUD overlay and MenuSystem
+        m_menuSystem.Update();
+        m_hudOverlay.SetConsoleOpen(m_consoleOverlay.IsOpen() || m_menuSystem.IsOpen());
         m_hudOverlay.UpdateHud(m_currentState, m_weaponFeedback.GetLocalState());
 
         if (m_rmlContext) {

@@ -84,10 +84,8 @@ inline constexpr uint64_t FNV1A_64_PRIME        = 0x100000001b3ULL;
     appendU32(NormalizeFloatBits(quantPitch));
     appendU32(NormalizeFloatBits(quantYaw));
 
-    // 4. Inaccuracy, Recoil Pitch, Recoil Yaw
+    // 4. Inaccuracy (recoilPitch/recoilYaw excluded — client-predicted only, server doesn't simulate weapons)
     appendU32(NormalizeFloatBits(state.inaccuracy));
-    appendU32(NormalizeFloatBits(state.recoilPitch));
-    appendU32(NormalizeFloatBits(state.recoilYaw));
 
     // 5. Bit-level fields: Flags, Health, Armor, OnGround
     appendU32(state.flags);

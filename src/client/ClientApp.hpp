@@ -29,6 +29,7 @@
 #include "renderer/RmlUiRenderInterface.hpp"
 #include "ui/TelemetryHUD.hpp"
 #include "ClientConsoleOverlay.hpp"
+#include "MenuSystem.hpp"
 #include "HudOverlay.hpp"
 #include "PerformanceMetrics.hpp"
 #include "simulation/SimulationTypes.hpp"
@@ -96,7 +97,19 @@ private:
     renderer::ForwardRenderer           m_forwardRenderer{};
     renderer::ViewModelRenderer         m_viewModelRenderer{};
     renderer::DebugLinePass             m_debugLinePass{};
+    struct MapSubmeshRender {
+        renderer::MeshBuffer mesh{};
+        VkImage              textureImage{VK_NULL_HANDLE};
+        VmaAllocation        textureAllocation{VK_NULL_HANDLE};
+        VkImageView          textureView{VK_NULL_HANDLE};
+        VkImage              normalImage{VK_NULL_HANDLE};
+        VmaAllocation        normalAllocation{VK_NULL_HANDLE};
+        VkImageView          normalView{VK_NULL_HANDLE};
+        VkDescriptorSet      descriptorSet{VK_NULL_HANDLE};
+    };
+    std::vector<MapSubmeshRender>       m_mapSubmeshes{};
     renderer::MeshBuffer                m_arenaMesh{};
+    renderer::MeshBuffer                m_groundGridMesh{};
     renderer::MeshBuffer                m_weaponMesh{};
     renderer::MeshBuffer                m_characterMesh{};
     VkImage                             m_characterTextureImage{VK_NULL_HANDLE};
@@ -109,7 +122,7 @@ private:
     VkDescriptorSet                     m_weaponDescriptorSet{VK_NULL_HANDLE};
     renderer::DirectionalLight          m_dirLight{
         simulation::Vec3{0.45f, -0.65f, 0.75f}, // Vector pointing towards Sun (Z-Up world space)
-        1.5f,                                   // Sun radiance intensity
+        2.0f,                                   // Sun radiance intensity
         simulation::Vec3{1.0f, 0.98f, 0.92f},   // Warm sunlight RGB
         0.30f                                   // Specular highlight strength
     };
@@ -125,6 +138,7 @@ private:
     Rml::Context*                       m_rmlContext{nullptr};
     ui::TelemetryHUD                    m_telemetryHUD{};
     ClientConsoleOverlay                m_consoleOverlay{};
+    MenuSystem                          m_menuSystem{};
     HudOverlay                          m_hudOverlay{};
     TelemetryCollector                  m_telemetryCollector{};
     static constexpr float              HUD_UPDATE_INTERVAL{0.1f}; // 10 Hz (10 times a second)

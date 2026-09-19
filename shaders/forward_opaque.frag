@@ -6,8 +6,9 @@
 // -----------------------------------------------------------------------------
 layout(location = 0) in vec3 vViewPos;    // View-space surface position
 layout(location = 1) in vec3 vViewNormal; // View-space surface normal
-layout(location = 2) in vec2 vUV;         // UV coordinates
-layout(location = 3) in vec4 vColor;      // Vertex RGBA color
+layout(location = 2) in vec2 vUV;         // Primary Diffuse UV coordinates
+layout(location = 3) in vec2 vUV2;        // Normal Map UV coordinates
+layout(location = 4) in vec4 vColor;      // Vertex RGBA color
 
 // -----------------------------------------------------------------------------
 // Fragment Output (MSAA 4x Render Target)
@@ -62,9 +63,44 @@ layout(std430, set = 1, binding = 3) readonly buffer GlobalLightIndexList {
 };
 
 // -----------------------------------------------------------------------------
-// Set 2: Material Albedo Map
+// Set 2: Material Albedo Map (binding 0) & Normal Map (binding 1)
 // -----------------------------------------------------------------------------
 layout(set = 2, binding = 0) uniform sampler2D uAlbedoMap;
+layout(set = 2, binding = 1) uniform sampler2D uNormalMap;
+
+// Screen-space cotangent frame normal perturbation (standard MikkTSpace compatible)
+mat3 cotangent_frame(vec3 N, vec3 p, vec2 uv) {
+    vec3 dp1 = dFdx(p);
+    vec3 dp2 = dFdy(p);
+    vec2 duv1 = dFdx(uv);
+    vec2 duv2 = dFdy(uv);
+
+    vec3 dp2perp = cross(dp2, N);
+    vec3 dp1perp = cross(N, dp1);
+    vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+    vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+
+    float lenSq = max(dot(T,T), dot(B,B));
+    if (isinf(lenSq) || isnan(lenSq) || lenSq < 1e-10) {
+        // Construct robust orthogonal tangent frame from surface normal
+        vec3 up = abs(N.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+        vec3 tangent = normalize(cross(up, N));
+        vec3 bitangent = cross(N, tangent);
+        return mat3(tangent, bitangent, N);
+    }
+    float invmax = inversesqrt(lenSq);
+    return mat3(T * invmax, B * invmax, N);
+}
+
+vec3 perturb_normal(vec3 N, vec3 p, vec2 uv, vec3 normalSample) {
+    // Normal map in tangent space [-1, 1]
+    vec3 map = normalSample * 2.0 - 1.0;
+    // Boost normal XY slope for punchy ridges and corrugated metal
+    map.xy *= 2.5;
+    map = normalize(map);
+    mat3 TBN = cotangent_frame(N, p, uv);
+    return normalize(TBN * map);
+}
 
 void main() {
     // Unpack Clustered Grid Dimensions
@@ -94,11 +130,19 @@ void main() {
     const vec4 texColor  = texture(uAlbedoMap, vUV);
     const vec4 baseColor = vColor * texColor;
 
+    // Alpha cutout: discard transparent pixels (glTF MASK/foliage cutout)
+    if (baseColor.a < 0.5) {
+        discard;
+    }
+
     // 5. Baseline Ambient Term (Sky Fill Light)
     const vec3 ambientLight = pc.ambientColor.rgb * (pc.ambientColor.a * 0.15);
     vec3 accumulatedLight   = ambientLight * baseColor.rgb;
 
-    const vec3 N = normalize(vViewNormal);
+    // Sample normal map using secondary UV channel (vUV2) and perturb view-space surface normal
+    const vec3 geomNormal   = normalize(vViewNormal);
+    const vec3 normalSample = texture(uNormalMap, vUV2).rgb;
+    const vec3 N            = perturb_normal(geomNormal, vViewPos, vUV2, normalSample);
 
     // 6. Directional Sun Light Evaluation (View Space)
     const float sunIntensity = pc.sunDirection.w;
@@ -106,8 +150,8 @@ void main() {
         const vec3 L_sun = normalize(pc.sunDirection.xyz);
         const float NdotL = max(dot(N, L_sun), 0.0);
 
-        // Soft half-lambert wrap (NdotL * 0.85 + 0.15) for smooth light-to-shadow gradient
-        const float wrapDiff = clamp(NdotL * 0.85 + 0.15, 0.0, 1.0);
+        // Soft half-lambert wrap (NdotL * 0.90 + 0.10) for crisp light-to-shadow contrast
+        const float wrapDiff = clamp(NdotL * 0.90 + 0.10, 0.0, 1.0);
         const vec3 diffuseSun = pc.sunColor.rgb * (sunIntensity * wrapDiff);
 
         // Blinn-Phong Specular Highlight

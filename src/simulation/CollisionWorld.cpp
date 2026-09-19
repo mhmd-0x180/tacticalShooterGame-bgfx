@@ -139,7 +139,7 @@ struct CollisionWorld::Impl {
     JPH::Ref<JPH::Shape>                    standingCapsuleShape{};
     JPH::Ref<JPH::Shape>                    crouchingCapsuleShape{};
 
-    // Retained copy of active static collision geometry for debug wireframe rendering (r_drawclip)
+    // Retained copy of active static collision geometry for debug wireframe rendering (r_showCollision)
     std::vector<float>                      staticVertices{};
     std::vector<uint32_t>                   staticIndices{};
 
@@ -277,7 +277,7 @@ void CollisionWorld::LoadStaticMesh(
         return;
     }
 
-    // Retain a local copy of static mesh for immediate-mode debug wireframe drawing (r_drawclip)
+    // Retain a local copy of static mesh for immediate-mode debug wireframe drawing (r_showCollision)
     m_impl->staticVertices.assign(vertices, vertices + vertCount * 3);
     m_impl->staticIndices.assign(indices, indices + indexCount);
 

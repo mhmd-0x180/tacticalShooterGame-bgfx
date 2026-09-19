@@ -267,10 +267,12 @@ namespace ConsoleVariables {
 // 9. Essential Tactical Engine CVars
 // -----------------------------------------------------------------------------
 DECLARE_CVAR(cl_drawhitboxes);
-DECLARE_CVAR(cl_showpos);
+DECLARE_CVAR(cl_showtelemetry);
 DECLARE_CVAR(net_fakeping);
 DECLARE_CVAR(net_fakeloss);
-DECLARE_CVAR(r_drawclip);
+DECLARE_CVAR(r_showCollision);
+DECLARE_CVAR(r_drawbullettracer);
+DECLARE_CVAR(r_drawbulletimpact);
 DECLARE_CVAR(sv_cheats);
 DECLARE_CVAR(r_map_scale);
 DECLARE_CVAR(r_map_name);

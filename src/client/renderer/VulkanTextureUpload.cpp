@@ -182,6 +182,31 @@ bool CreateDefaultWhiteTexture(
     );
 }
 
+bool CreateDefaultFlatNormalTexture(
+    VkDevice device,
+    VmaAllocator allocator,
+    VkCommandPool cmdPool,
+    VkQueue queue,
+    VkImage& outImage,
+    VmaAllocation& outAllocation,
+    VkImageView& outImageView
+) noexcept {
+    // 128, 128, 255, 255 = (0, 0, 1) flat surface normal in tangent space
+    const uint32_t flatNormalPixel = 0xFFFF8080u; // Little-endian: R=128, G=128, B=255, A=255
+    return UploadTextureRGBA8(
+        device,
+        allocator,
+        cmdPool,
+        queue,
+        &flatNormalPixel,
+        1,
+        1,
+        outImage,
+        outAllocation,
+        outImageView
+    );
+}
+
 VkSampler CreateBilinearSampler(
     VkDevice device,
     VkSamplerAddressMode addressMode
@@ -214,14 +239,17 @@ VkDescriptorSet CreateMaterialDescriptorSet(
     VkDevice device,
     VkDescriptorPool descriptorPool,
     VkDescriptorSetLayout materialSetLayout,
-    VkImageView imageView,
+    VkImageView albedoImageView,
+    VkImageView normalImageView,
     VkSampler sampler
 ) noexcept {
     if (device == VK_NULL_HANDLE || descriptorPool == VK_NULL_HANDLE ||
-        materialSetLayout == VK_NULL_HANDLE || imageView == VK_NULL_HANDLE ||
+        materialSetLayout == VK_NULL_HANDLE || albedoImageView == VK_NULL_HANDLE ||
         sampler == VK_NULL_HANDLE) {
         return VK_NULL_HANDLE;
     }
+
+    const VkImageView actualNormalView = (normalImageView != VK_NULL_HANDLE) ? normalImageView : albedoImageView;
 
     VkDescriptorSetAllocateInfo allocInfo{};
     allocInfo.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
@@ -235,22 +263,55 @@ VkDescriptorSet CreateMaterialDescriptorSet(
         return VK_NULL_HANDLE;
     }
 
-    VkDescriptorImageInfo imageInfo{};
-    imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    imageInfo.imageView   = imageView;
-    imageInfo.sampler     = sampler;
+    VkDescriptorImageInfo albedoInfo{};
+    albedoInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    albedoInfo.imageView   = albedoImageView;
+    albedoInfo.sampler     = sampler;
 
-    VkWriteDescriptorSet write{};
-    write.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstSet          = descSet;
-    write.dstBinding      = 0;
-    write.dstArrayElement = 0;
-    write.descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    write.descriptorCount = 1;
-    write.pImageInfo      = &imageInfo;
+    VkDescriptorImageInfo normalInfo{};
+    normalInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    normalInfo.imageView   = actualNormalView;
+    normalInfo.sampler     = sampler;
 
-    vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+    const VkWriteDescriptorSet writes[2] = {
+        {
+            VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            nullptr,
+            descSet,
+            0, // binding 0: uAlbedoMap
+            0,
+            1,
+            VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            &albedoInfo,
+            nullptr,
+            nullptr
+        },
+        {
+            VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            nullptr,
+            descSet,
+            1, // binding 1: uNormalMap
+            0,
+            1,
+            VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            &normalInfo,
+            nullptr,
+            nullptr
+        }
+    };
+
+    vkUpdateDescriptorSets(device, 2, writes, 0, nullptr);
     return descSet;
+}
+
+VkDescriptorSet CreateMaterialDescriptorSet(
+    VkDevice device,
+    VkDescriptorPool descriptorPool,
+    VkDescriptorSetLayout materialSetLayout,
+    VkImageView albedoImageView,
+    VkSampler sampler
+) noexcept {
+    return CreateMaterialDescriptorSet(device, descriptorPool, materialSetLayout, albedoImageView, albedoImageView, sampler);
 }
 
 } // namespace client::renderer

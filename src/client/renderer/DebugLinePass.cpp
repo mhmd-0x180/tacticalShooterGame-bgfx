@@ -69,7 +69,7 @@ bool DebugLinePass::Initialize(
         return false;
     }
 
-    LOG_INFO(core::LogCategory::Render, "[DebugLinePass] Debug line visualizer initialized (64 KB ring buffer, Depth Bias active).");
+    LOG_INFO(core::LogCategory::Render, "[DebugLinePass] Debug line visualizer initialized (8 MB ring buffer, Depth Bias active).");
     return true;
 }
 
@@ -757,15 +757,31 @@ void DebugLinePass::Render(
     BeginFrame(frameIndex);
 
     // 1. Check lock-free Console Variables every frame (never cached across frames)
-    const bool drawHitboxes = core::cl_drawhitboxes.GetBool();
-    const bool drawClip     = core::r_drawclip.GetBool();
+    const bool drawHitboxes      = core::cl_drawhitboxes.GetBool();
+    const bool showCollision     = core::r_showCollision.GetBool();
+    const bool drawBulletTracer  = core::r_drawbullettracer.GetBool();
+    const bool drawBulletImpact  = core::r_drawbulletimpact.GetBool();
 
-    // 2. Wireframe active map collision hulls if r_drawclip is enabled
-    if (drawClip && collisionWorld) {
-        DrawCollisionGeometry(*collisionWorld, DebugColors::Orange);
+    // 2. Render persistent hitscan traces (gun fire rays)
+    if (drawBulletTracer) {
+        for (size_t i = 0; i < m_persistentLineCount; ++i) {
+            DrawLine(m_persistentLines[i].start, m_persistentLines[i].end, m_persistentLines[i].color);
+        }
     }
 
-    // 3. Authoritative player hitboxes if cl_drawhitboxes is enabled
+    // 3. Render persistent bullet impact decal holes (CS / Valorant style bullet holes)
+    if (drawBulletImpact) {
+        for (size_t i = 0; i < m_persistentImpactCount; ++i) {
+            DrawBulletImpact(
+                m_persistentImpacts[i].position,
+                m_persistentImpacts[i].normal,
+                m_persistentImpacts[i].color,
+                0.035f // 35mm bullet hole diameter
+            );
+        }
+    }
+
+    // 4. Authoritative player hitboxes if cl_drawhitboxes is enabled
     if (drawHitboxes) {
         if (localPlayer) {
             DrawPlayerHitboxes(*localPlayer);
@@ -781,30 +797,22 @@ void DebugLinePass::Render(
         }
     }
 
-    // 4. Render persistent hitscan traces
-    for (size_t i = 0; i < m_persistentLineCount; ++i) {
-        DrawLine(m_persistentLines[i].start, m_persistentLines[i].end, m_persistentLines[i].color);
+    // 5. Render persistent swept kinematic capsule trajectories (jump/land debug)
+    if (showCollision) {
+        for (size_t i = 0; i < m_persistentCapsuleCount; ++i) {
+            DrawSweptCapsule(
+                m_persistentCapsules[i].start,
+                m_persistentCapsules[i].end,
+                m_persistentCapsules[i].radius,
+                m_persistentCapsules[i].halfHeight,
+                m_persistentCapsules[i].color
+            );
+        }
     }
 
-    // 5. Render persistent swept kinematic capsule trajectories
-    for (size_t i = 0; i < m_persistentCapsuleCount; ++i) {
-        DrawSweptCapsule(
-            m_persistentCapsules[i].start,
-            m_persistentCapsules[i].end,
-            m_persistentCapsules[i].radius,
-            m_persistentCapsules[i].halfHeight,
-            m_persistentCapsules[i].color
-        );
-    }
-
-    // 6. Render persistent bullet impact decal holes (CS / Valorant style bullet holes)
-    for (size_t i = 0; i < m_persistentImpactCount; ++i) {
-        DrawBulletImpact(
-            m_persistentImpacts[i].position,
-            m_persistentImpacts[i].normal,
-            m_persistentImpacts[i].color,
-            0.035f // 35mm bullet hole diameter
-        );
+    // 6. Wireframe active map collision hulls if r_showCollision is enabled
+    if (showCollision && collisionWorld) {
+        DrawCollisionGeometry(*collisionWorld, DebugColors::Orange);
     }
 
     const uint32_t count = m_vertexCounts[m_currentFrame];

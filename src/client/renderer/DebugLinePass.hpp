@@ -88,8 +88,8 @@ struct PersistentImpact {
 class DebugLinePass {
 public:
     static constexpr size_t MAX_FRAMES_IN_FLIGHT = 2;
-    static constexpr size_t BUFFER_SIZE_BYTES    = 64 * 1024; // 64 KB host-visible ring buffer
-    static constexpr size_t MAX_VERTICES         = BUFFER_SIZE_BYTES / sizeof(DebugVertex); // 4096 vertices (2048 lines)
+    static constexpr size_t BUFFER_SIZE_BYTES    = 8 * 1024 * 1024; // 8 MB host-visible ring buffer
+    static constexpr size_t MAX_VERTICES         = BUFFER_SIZE_BYTES / sizeof(DebugVertex); // 524,288 vertices (262,144 lines)
 
     static constexpr size_t MAX_PERSISTENT_LINES    = 256;
     static constexpr size_t MAX_PERSISTENT_CAPSULES = 64;
