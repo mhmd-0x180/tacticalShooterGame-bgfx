@@ -277,5 +277,6 @@ DECLARE_CVAR(sv_cheats);
 DECLARE_CVAR(r_map_scale);
 DECLARE_CVAR(r_map_name);
 DECLARE_CVAR(cl_infinite_ammo);
+DECLARE_CVAR(r_api);
 
 } // namespace core

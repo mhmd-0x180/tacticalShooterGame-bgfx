@@ -19,7 +19,6 @@
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #endif
 
-#define CGLTF_IMPLEMENTATION
 #include "cgltf.h"
 
 #include <SDL3/SDL_surface.h>

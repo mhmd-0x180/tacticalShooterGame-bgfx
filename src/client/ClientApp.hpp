@@ -6,26 +6,10 @@
 #include <chrono>
 
 #include <SDL3/SDL.h>
-#include <volk.h>
 
-#if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wconversion"
-#pragma GCC diagnostic ignored "-Wsign-conversion"
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
-#endif
-#include <vk_mem_alloc.h>
-#if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic pop
-#endif
-
-#include "renderer/VulkanContext.hpp"
-#include "renderer/ForwardRenderer.hpp"
-#include "renderer/ViewModelRenderer.hpp"
-#include "renderer/DebugLinePass.hpp"
-#include "renderer/MeshBuffer.hpp"
-#include "renderer/GpuProfiler.hpp"
+#include "renderer/BgfxRenderer.hpp"
+#include "core/GltfLoader.hpp"
+#include "renderer/RmlUiSystemInterface.hpp"
 #include "renderer/RmlUiRenderInterface.hpp"
 #include "ui/TelemetryHUD.hpp"
 #include "ClientConsoleOverlay.hpp"
@@ -35,16 +19,18 @@
 #include "simulation/SimulationTypes.hpp"
 #include "simulation/CollisionWorld.hpp"
 #include "simulation/PlayerController.hpp"
+#include "simulation/SimulationThread.hpp"
+#include "simulation/WeaponSystem.hpp"
 #include "core/RingBuffer.hpp"
+#include "core/JobSystem.hpp"
+#include "client/audio/AudioSystem.hpp"
 #include "NetworkClient.hpp"
 #include "client/WeaponFeedback.hpp"
-#include "simulation/WeaponSystem.hpp"
 
 namespace client {
 
 class ClientApp {
 public:
-    static constexpr size_t MAX_FRAMES_IN_FLIGHT = 2;
     static constexpr size_t PREDICTION_HISTORY_SIZE = 256;
 
     ClientApp() noexcept = default;
@@ -54,8 +40,8 @@ public:
     ClientApp(const ClientApp&) = delete;
     ClientApp& operator=(const ClientApp&) = delete;
 
-    /// Initializes SDL3 window, Vulkan 1.3 Forward+ pipeline, Jolt collision world, RmlUi HUD, and arena mesh.
-    bool Initialize(const char* title = "128-Tick Tactical Shooter", int width = 1920, int height = 1080) noexcept;
+    /// Initializes SDL3 window, bgfx renderer, Jolt collision world, RmlUi HUD, and arena/map assets.
+    bool Initialize(const char* title = "128-Tick Tactical Shooter", int width = 1920, int height = 1080, const char* backend = nullptr) noexcept;
 
     /// Runs the main decoupled render & 128 Hz simulation loop.
     void Run() noexcept;
@@ -79,6 +65,24 @@ private:
     void Render(float renderAlpha) noexcept;
     void HandleResize(int newWidth, int newHeight) noexcept;
     void ToggleFpsLock() noexcept;
+    void ToggleMsaa() noexcept;
+    void ToggleFullscreen() noexcept;
+    void ToggleBorderless() noexcept;
+
+    enum class WindowMode {
+        Windowed = 0,
+        Borderless,
+        Fullscreen
+    };
+
+    [[nodiscard]] const char* GetWindowModeStr() const noexcept {
+        switch (m_windowMode) {
+            case WindowMode::Fullscreen: return "FULLSCREEN";
+            case WindowMode::Borderless: return "BORDERLESS";
+            case WindowMode::Windowed:   return "WINDOWED";
+        }
+        return "WINDOWED";
+    }
 
     // Window & OS
     SDL_Window*                         m_window{nullptr};
@@ -86,6 +90,11 @@ private:
     bool                                m_isShutdown{false};
     int                                 m_windowWidth{1920};
     int                                 m_windowHeight{1080};
+    int                                 m_windowedPosX{SDL_WINDOWPOS_CENTERED};
+    int                                 m_windowedPosY{SDL_WINDOWPOS_CENTERED};
+    int                                 m_windowedWidth{1920};
+    int                                 m_windowedHeight{1080};
+    WindowMode                          m_windowMode{WindowMode::Windowed};
 
     // Camera & View Angles
     float                               m_cameraPitch{0.0f}; // [-89, +89] degrees
@@ -93,40 +102,17 @@ private:
     float                               m_mouseSensitivity{0.022f};
 
     // Subsystem Components
-    renderer::VulkanContext             m_vulkanContext{};
-    renderer::ForwardRenderer           m_forwardRenderer{};
-    renderer::ViewModelRenderer         m_viewModelRenderer{};
-    renderer::DebugLinePass             m_debugLinePass{};
-    struct MapSubmeshRender {
-        renderer::MeshBuffer mesh{};
-        VkImage              textureImage{VK_NULL_HANDLE};
-        VmaAllocation        textureAllocation{VK_NULL_HANDLE};
-        VkImageView          textureView{VK_NULL_HANDLE};
-        VkImage              normalImage{VK_NULL_HANDLE};
-        VmaAllocation        normalAllocation{VK_NULL_HANDLE};
-        VkImageView          normalView{VK_NULL_HANDLE};
-        VkDescriptorSet      descriptorSet{VK_NULL_HANDLE};
-    };
-    std::vector<MapSubmeshRender>       m_mapSubmeshes{};
-    renderer::MeshBuffer                m_arenaMesh{};
-    renderer::MeshBuffer                m_groundGridMesh{};
-    renderer::MeshBuffer                m_weaponMesh{};
-    renderer::MeshBuffer                m_characterMesh{};
-    VkImage                             m_characterTextureImage{VK_NULL_HANDLE};
-    VmaAllocation                       m_characterTextureAllocation{VK_NULL_HANDLE};
-    VkImageView                         m_characterTextureView{VK_NULL_HANDLE};
-    VkDescriptorSet                     m_characterDescriptorSet{VK_NULL_HANDLE};
-    VkImage                             m_weaponTextureImage{VK_NULL_HANDLE};
-    VmaAllocation                       m_weaponTextureAllocation{VK_NULL_HANDLE};
-    VkImageView                         m_weaponTextureView{VK_NULL_HANDLE};
-    VkDescriptorSet                     m_weaponDescriptorSet{VK_NULL_HANDLE};
+    renderer::BgfxRenderer              m_bgfxRenderer{};
+    uint32_t                            m_mapModelHandle{0};
+    uint32_t                            m_characterModelHandle{0};
+    uint32_t                            m_weaponModelHandle{0};
+
     renderer::DirectionalLight          m_dirLight{
-        simulation::Vec3{0.45f, -0.65f, 0.75f}, // Vector pointing towards Sun (Z-Up world space)
-        2.0f,                                   // Sun radiance intensity
-        simulation::Vec3{1.0f, 0.98f, 0.92f},   // Warm sunlight RGB
-        0.30f                                   // Specular highlight strength
+        renderer::Vec3{0.45f, -0.65f, 0.75f}, // Vector pointing towards Sun (Z-Up world space)
+        2.0f,                                 // Sun radiance intensity
+        renderer::Vec3{1.0f, 0.98f, 0.92f},   // Warm sunlight RGB
+        0.30f                                 // Specular highlight strength
     };
-    renderer::GpuProfiler               m_gpuProfiler{};
     simulation::CollisionWorld          m_collisionWorld{};
     NetworkClient                       m_networkClient{};
     simulation::WeaponDef               m_currentWeapon{simulation::G_WEAPON_DESERT_EAGLE};
@@ -141,16 +127,11 @@ private:
     MenuSystem                          m_menuSystem{};
     HudOverlay                          m_hudOverlay{};
     TelemetryCollector                  m_telemetryCollector{};
-    static constexpr float              HUD_UPDATE_INTERVAL{0.1f}; // 10 Hz (10 times a second)
+    static constexpr float              HUD_UPDATE_INTERVAL{0.1f}; // 10 Hz
     float                               m_hudUpdateTimer{HUD_UPDATE_INTERVAL};
 
-    // Vulkan Synchronization (Double-Buffering)
-    VkCommandPool                       m_commandPool{VK_NULL_HANDLE};
-    std::array<VkCommandBuffer, MAX_FRAMES_IN_FLIGHT> m_commandBuffers{};
-    std::array<VkSemaphore, MAX_FRAMES_IN_FLIGHT>     m_imageAvailableSemaphores{};
-    std::array<VkSemaphore, MAX_FRAMES_IN_FLIGHT>     m_renderFinishedSemaphores{};
-    std::array<VkFence, MAX_FRAMES_IN_FLIGHT>         m_inFlightFences{};
-    uint32_t                            m_currentFrame{0};
+    // 128 Hz Decoupled Simulation Thread (Core 1)
+    simulation::SimulationThread       m_simThread{};
 
     // 128 Hz Decoupled Simulation Accumulator
     simulation::PlayerStateHot          m_previousState{};
@@ -173,10 +154,6 @@ private:
     simulation::Vec3                    m_mapCenter{0.0f, 0.0f, 5.0f};
     bool                                m_hasMapCenter{false};
     float                               m_mapHalfSpanY{15.0f};
-    simulation::Vec3                    m_testMapCenter{0.0f, 0.0f, 0.0f};
-    simulation::Vec3                    m_industrialCenter{0.0f, 0.0f, 0.0f};
-    bool                                m_hasTestMap{false};
-    bool                                m_hasIndustrialMap{false};
 
     // Smooth Stance Transition (0.0 = stand, 1.0 = crouch)
     float                               m_duckAmount{0.0f};
@@ -185,6 +162,15 @@ private:
     bool                                m_prevAttacking{false};
     bool                                m_prevOnGround{true};
     simulation::Vec3                    m_jumpStartPos{0.0f, 0.0f, 0.0f};
+
+    // First-Person Weapon ViewModel Procedural Sway, Bob, & Kick
+    simulation::Vec2                    m_vmSway{0.0f, 0.0f};
+    simulation::Vec2                    m_vmBob{0.0f, 0.0f};
+    simulation::Vec3                    m_vmRecoilKick{0.0f, 0.0f, 0.0f};
+    float                               m_vmBobTimer{0.0f};
+    float                               m_vmWalkWeight{0.0f};
+    float                               m_mouseDeltaX{0.0f};
+    float                               m_mouseDeltaY{0.0f};
 };
 
 } // namespace client

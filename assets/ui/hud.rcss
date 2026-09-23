@@ -49,7 +49,8 @@ div {
 .ch-bar {
     position: absolute;
     background-color: #00ffcc;
-    border: 1px solid #000000bb;
+    border-width: 1px;
+    border-color: #000000bb;
 }
 
 .ch-top {
@@ -140,10 +141,14 @@ div {
     bottom: 32px;
     left: 44px;
     background-color: #000000b0;
-    border-left: 3px solid #22c55e;
-    border-bottom: 1px solid #262626;
-    border-top: 1px solid #1a1a1a;
-    border-right: 1px solid #1a1a1a;
+    border-left-width: 3px;
+    border-left-color: #22c55e;
+    border-bottom-width: 1px;
+    border-bottom-color: #262626;
+    border-top-width: 1px;
+    border-top-color: #1a1a1a;
+    border-right-width: 1px;
+    border-right-color: #1a1a1a;
     padding: 6px 18px 8px 16px;
     min-width: 110px;
 }
@@ -172,10 +177,14 @@ div {
     bottom: 32px;
     right: 44px;
     background-color: #000000b0;
-    border-right: 3px solid #38bdf8;
-    border-bottom: 1px solid #262626;
-    border-top: 1px solid #1a1a1a;
-    border-left: 1px solid #1a1a1a;
+    border-right-width: 3px;
+    border-right-color: #38bdf8;
+    border-bottom-width: 1px;
+    border-bottom-color: #262626;
+    border-top-width: 1px;
+    border-top-color: #1a1a1a;
+    border-left-width: 1px;
+    border-left-color: #1a1a1a;
     padding: 6px 16px 8px 18px;
     min-width: 120px;
     text-align: right;

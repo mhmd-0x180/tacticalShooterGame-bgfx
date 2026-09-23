@@ -86,6 +86,7 @@ struct Vec3 {
 // -----------------------------------------------------------------------------
 namespace ButtonFlags {
     inline constexpr uint8_t ATTACK     = 1 << 0;
+    inline constexpr uint8_t PRIMARY    = ATTACK;
     inline constexpr uint8_t JUMP       = 1 << 1;
     inline constexpr uint8_t DUCK       = 1 << 2;
     inline constexpr uint8_t RELOAD     = 1 << 3;

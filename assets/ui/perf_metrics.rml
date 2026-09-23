@@ -88,6 +88,27 @@
             color: #334155;
             margin: 0 6px;
         }
+
+        .hud-pre {
+            display: block;
+            white-space: pre;
+            font-size: 11px;
+            line-height: 14px;
+            color: #cbd5e1;
+            margin: 2px 0 6px 0;
+        }
+
+        .verdict-value {
+            color: #facc15;
+            font-weight: bold;
+        }
+
+        .hud-sub-block {
+            display: block;
+            font-size: 11px;
+            color: #94a3b8;
+            margin-bottom: 6px;
+        }
     </style>
 </head>
 <body data-model="metrics">
@@ -102,6 +123,15 @@
             <span class="hud-label">Limit:</span>
             <span class="hud-value limit-value">{{ fps_limit }}</span>
             <span class="hud-sub">[F3]</span>
+        </div>
+        <div class="hud-row">
+            <span class="hud-label">MSAA:</span>
+            <span class="hud-value" style="color: #a78bfa;">{{ msaa }}</span>
+            <span class="hud-sub">[F6]</span>
+            <span class="hud-sep">|</span>
+            <span class="hud-label">Mode:</span>
+            <span class="hud-value" style="color: #38bdf8;">{{ window_mode }}</span>
+            <span class="hud-sub">[F11/F10]</span>
         </div>
         <div class="hud-row">
             <span class="hud-label">Frame:</span>
@@ -121,6 +151,36 @@
             <span class="hud-label">RTT:</span>
             <span class="hud-value ping-value">{{ rtt }} ms</span>
         </div>
+
+        <div class="hud-header" style="margin-top: 8px;">FRAME BREAKDOWN</div>
+        <div class="hud-row">
+            <span class="hud-label">Verdict:</span>
+            <span class="hud-value verdict-value">{{ verdict }}</span>
+        </div>
+        <div class="hud-row">
+            <span class="hud-label">Heaviest:</span>
+            <span class="hud-value">{{ dominant_phase }}</span>
+        </div>
+        <div class="hud-sub-block">{{ frame_stats }}</div>
+        <div class="hud-pre">{{ phase_table }}</div>
+
+        <div class="hud-header">SIMULATION</div>
+        <div class="hud-sub-block">Fixed-step: {{ sim_fixed }}</div>
+        <div class="hud-sub-block">Sim thread: {{ sim_thread }}</div>
+
+        <div class="hud-header">GPU PASSES</div>
+        <div class="hud-sub-block">bgfx: {{ bgfx_stats }}</div>
+        <div class="hud-pre">{{ gpu_pass_table }}</div>
+
+        <div class="hud-header">NETWORK</div>
+        <div class="hud-row">
+            <span class="hud-label">Status:</span>
+            <span class="hud-value ping-value">{{ net_status }}</span>
+        </div>
+        <div class="hud-sub-block">Ping: {{ net_ping_detail }}</div>
+        <div class="hud-sub-block">Loss: {{ net_loss }}</div>
+        <div class="hud-sub-block">BW: {{ net_bandwidth }}</div>
+        <div class="hud-sub-block">Rollbacks: {{ net_rollback }}</div>
 
         <div class="hud-header" style="margin-top: 8px;">NAVIGATION &amp; CONTROLS</div>
         <div class="hud-row">

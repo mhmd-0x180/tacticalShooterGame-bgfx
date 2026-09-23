@@ -71,6 +71,10 @@ public:
     [[nodiscard]] uint32_t GetMispredictionCount() const noexcept {
         return m_predictionEngine.GetMispredictionCount();
     }
+    /// Inputs predicted ahead of the server: last sent sequence minus last server-acked sequence.
+    [[nodiscard]] int32_t GetInputLead() const noexcept {
+        return static_cast<int32_t>(static_cast<uint32_t>(m_lastSentSeq) - m_lastAckSeq);
+    }
     [[nodiscard]] const simulation::PlayerStateHot& GetPredictedState() const noexcept {
         return m_predictionEngine.GetPredictedState();
     }
@@ -104,6 +108,7 @@ private:
     core::RingBuffer<simulation::UserCommand, CMD_HISTORY_CAPACITY> m_cmdHistory{};
 
     uint32_t m_lastSentSeq{0};
+    uint32_t m_lastAckSeq{0};
     uint32_t m_lastLoggedMispredictions{0};
     std::chrono::steady_clock::time_point m_lastPingLogTime{};
 };

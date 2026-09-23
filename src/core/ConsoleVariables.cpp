@@ -22,6 +22,7 @@ REGISTER_CVAR(sv_cheats, false, CVAR_REPLICATED, "Enables cheat-protected cvars 
 REGISTER_CVAR(r_map_scale, 1.0f, CVAR_ARCHIVE, "Map unit scale multiplier (default 1.0 = native 1:1 metric glTF scale)");
 REGISTER_CVAR(r_map_name, "", CVAR_ARCHIVE, "Specific map filename to load from assets/maps/ (empty = auto-load all)");
 REGISTER_CVAR(cl_infinite_ammo, true, CVAR_NONE, "Enables infinite magazine and reserve ammo for weapons testing");
+REGISTER_CVAR(r_api, "dx11", CVAR_ARCHIVE, "Graphics backend API: dx11, dx12, or vulkan");
 
 // -----------------------------------------------------------------------------
 // 2. CVar Implementation

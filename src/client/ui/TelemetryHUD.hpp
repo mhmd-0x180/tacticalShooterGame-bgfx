@@ -42,7 +42,7 @@ public:
     void Shutdown() noexcept;
 
     /// Updates bound data model variables and marks dirty state.
-    void Update(const PerformanceMetrics& metrics) noexcept;
+    void Update(const PerformanceMetrics& metrics, int msaa = 4, const char* windowMode = "WINDOWED") noexcept;
 
     /// Updates navigation, player position, velocity, and fly mode status in the HUD.
     void UpdateNavigation(
@@ -71,6 +71,23 @@ private:
     Rml::String m_gpuTime{"0.00"};
     Rml::String m_uiTime{"0.00"};
     Rml::String m_rtt{"0"};
+    Rml::String m_msaa{"4x"};
+    Rml::String m_windowMode{"WINDOWED"};
+
+    // Bound DataModel Variables - Diagnostics (added)
+    Rml::String m_verdict{"Warming up..."};
+    Rml::String m_dominantPhase{"-"};
+    Rml::String m_frameStats{""};        // p99 / max / stddev / hitches
+    Rml::String m_phaseTable{""};        // multi-line, top phases by cost
+    Rml::String m_simFixed{""};          // 128 Hz accumulator (main thread)
+    Rml::String m_simThreadInfo{""};     // dedicated SimulationThread
+    Rml::String m_gpuPassTable{""};      // multi-line, per-pass GPU cost
+    Rml::String m_bgfxStats{""};         // bgfx frame stats (cpu/gpu/waitRender/waitSubmit/draws)
+    Rml::String m_netStatus{"Disconnected"};
+    Rml::String m_netPingDetail{""};     // min/avg/max + jitter
+    Rml::String m_netLoss{""};
+    Rml::String m_netBandwidth{""};
+    Rml::String m_netRollback{""};
 
     // Bound DataModel Variables - Navigation
     Rml::String m_navMode{"FREE FLY"};

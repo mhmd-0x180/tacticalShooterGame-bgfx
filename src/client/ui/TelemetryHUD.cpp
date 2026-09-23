@@ -3,8 +3,24 @@
 #include <iostream>
 #include <cstdio>
 #include <cmath>
+#include <cstdarg>
+#include <algorithm>
 
 namespace client::ui {
+
+namespace {
+
+// Bounds-checked snprintf-append. Never overflows `buf`, always NUL-terminated.
+void AppendLine(char* buf, size_t capacity, size_t& len, const char* fmt, ...) noexcept {
+    if (len + 1 >= capacity) return;
+    va_list args;
+    va_start(args, fmt);
+    const int n = std::vsnprintf(buf + len, capacity - len, fmt, args);
+    va_end(args);
+    if (n > 0) len = std::min(len + static_cast<size_t>(n), capacity - 1);
+}
+
+} // namespace
 
 TelemetryHUD::~TelemetryHUD() noexcept {
     Shutdown();
@@ -33,6 +49,22 @@ bool TelemetryHUD::Initialize(Rml::Context* context, const std::string& rmlPath)
     constructor.Bind("gpu_time", &m_gpuTime);
     constructor.Bind("ui_time", &m_uiTime);
     constructor.Bind("rtt", &m_rtt);
+    constructor.Bind("msaa", &m_msaa);
+    constructor.Bind("window_mode", &m_windowMode);
+
+    constructor.Bind("verdict", &m_verdict);
+    constructor.Bind("dominant_phase", &m_dominantPhase);
+    constructor.Bind("frame_stats", &m_frameStats);
+    constructor.Bind("phase_table", &m_phaseTable);
+    constructor.Bind("sim_fixed", &m_simFixed);
+    constructor.Bind("sim_thread", &m_simThreadInfo);
+    constructor.Bind("gpu_pass_table", &m_gpuPassTable);
+    constructor.Bind("bgfx_stats", &m_bgfxStats);
+    constructor.Bind("net_status", &m_netStatus);
+    constructor.Bind("net_ping_detail", &m_netPingDetail);
+    constructor.Bind("net_loss", &m_netLoss);
+    constructor.Bind("net_bandwidth", &m_netBandwidth);
+    constructor.Bind("net_rollback", &m_netRollback);
 
     // Navigation & Position Bindings
     constructor.Bind("nav_mode", &m_navMode);
@@ -79,7 +111,7 @@ void TelemetryHUD::Shutdown() noexcept {
     m_context = nullptr;
 }
 
-void TelemetryHUD::Update(const PerformanceMetrics& metrics) noexcept {
+void TelemetryHUD::Update(const PerformanceMetrics& metrics, int msaa, const char* windowMode) noexcept {
     char buf[32];
 
     // Format metrics with clean numeric representation
@@ -110,6 +142,142 @@ void TelemetryHUD::Update(const PerformanceMetrics& metrics) noexcept {
 
     std::snprintf(buf, sizeof(buf), "%d", metrics.network.pingMs);
     m_rtt = buf;
+
+    if (msaa > 0) {
+        std::snprintf(buf, sizeof(buf), "%dx", msaa);
+        m_msaa = buf;
+    } else {
+        m_msaa = "OFF";
+    }
+
+    m_windowMode = windowMode ? windowMode : "WINDOWED";
+
+    // ---- Bottleneck verdict + dominant CPU phase ----
+    const auto& f = metrics.frame;
+    m_verdict = (f.bottleneck == Bottleneck::Unknown) ? "Warming up..." : GetBottleneckName(f.bottleneck);
+    m_dominantPhase = GetPhaseName(f.dominantWorkPhase);
+
+    // ---- Frame distribution + hitches ----
+    {
+        char b[160]; size_t n = 0;
+        AppendLine(b, sizeof(b), n, "p99 %.2f ms | max %.2f ms | stddev %.2f ms",
+                   static_cast<double>(f.frameTimeP99Ms), static_cast<double>(f.frameTimeMaxMs),
+                   static_cast<double>(f.frameTimeStdDevMs));
+        if (f.hitchCount > 0) {
+            AppendLine(b, sizeof(b), n, "\nHitches: %u (last %.1f ms in %s)",
+                       f.hitchCount, static_cast<double>(f.lastHitchMs), GetPhaseName(f.lastHitchPhase));
+        }
+        m_frameStats = b;
+    }
+
+    // ---- Top CPU phases by average cost ----
+    {
+        char b[512]; size_t n = 0;
+        int shown = 0;
+        for (const CpuPhase p : RankPhasesByAvg(f)) {
+            const PhaseMetrics& pm = f.phases[PhaseIndex(p)];
+            if (pm.avgMs <= 0.0f) continue;
+            AppendLine(b, sizeof(b), n, "%-13s %6.2f ms  %5.1f%%\n",
+                       GetPhaseName(p), static_cast<double>(pm.avgMs), static_cast<double>(pm.sharePct));
+            if (++shown >= 6) break;
+        }
+        if (f.unaccountedMs > 0.01f) {
+            const float pct = (f.frameTimeAvgMs > 0.0001f) ? (f.unaccountedMs / f.frameTimeAvgMs * 100.0f) : 0.0f;
+            AppendLine(b, sizeof(b), n, "%-13s %6.2f ms  %5.1f%%\n",
+                       "Unaccounted", static_cast<double>(f.unaccountedMs), static_cast<double>(pct));
+        }
+        m_phaseTable = b;
+    }
+
+    // ---- Simulation: main-thread fixed-step accumulator ----
+    {
+        char b[160]; size_t n = 0;
+        AppendLine(b, sizeof(b), n, "tick %.0f us (worst %.0f) | %.0f ticks/s",
+                   static_cast<double>(f.simTickUs), static_cast<double>(f.simTickMaxUs),
+                   static_cast<double>(f.simTicksPerSec));
+        if (f.simBacklogDrops > 0) {
+            AppendLine(b, sizeof(b), n, " | backlog drops %u", f.simBacklogDrops);
+        }
+        m_simFixed = b;
+    }
+
+    // ---- Simulation: dedicated 128 Hz worker thread ----
+    if (f.simThreadTicksPerSec > 0.0f) {
+        char b[192]; size_t n = 0;
+        AppendLine(b, sizeof(b), n, "tick %.0f us (worst %.0f) | lateness worst %.0f us | %.0f ticks/s",
+                   static_cast<double>(f.simThreadTickUs), static_cast<double>(f.simThreadTickMaxUs),
+                   static_cast<double>(f.simThreadLateMaxUs), static_cast<double>(f.simThreadTicksPerSec));
+        if (f.simThreadOverruns > 0 || f.simThreadOverrunsLastSec > 0) {
+            AppendLine(b, sizeof(b), n, " | overruns %u/s (total %u)", f.simThreadOverrunsLastSec, f.simThreadOverruns);
+        }
+        m_simThreadInfo = b;
+    } else {
+        m_simThreadInfo = "not running";
+    }
+
+    // ---- GPU per-pass breakdown ----
+    if (f.gpuPassCount > 0) {
+        char b[384]; size_t n = 0;
+        for (uint32_t i = 0; i < f.gpuPassCount; ++i) {
+            const GpuPassMetrics& gp = f.gpuPasses[i];
+            if (gp.avgMs <= 0.0f && gp.maxMs <= 0.0f) continue;
+            AppendLine(b, sizeof(b), n, "%-13s %6.2f ms  (max %5.2f)\n",
+                       gp.name ? gp.name : "?", static_cast<double>(gp.avgMs), static_cast<double>(gp.maxMs));
+        }
+        m_gpuPassTable = b;
+    } else {
+        m_gpuPassTable = "";
+    }
+
+    // ---- bgfx stats ----
+    if (f.bgfxCpuMs > 0.0f || f.bgfxWaitSubmitMs > 0.0f) {
+        char b[160]; size_t n = 0;
+        AppendLine(b, sizeof(b), n, "cpu %.2f | gpu %.2f | waitRender %.2f | waitSubmit %.2f | draws %u",
+                   static_cast<double>(f.bgfxCpuMs), static_cast<double>(f.gpuTotalMs),
+                   static_cast<double>(f.bgfxWaitRenderMs), static_cast<double>(f.bgfxWaitSubmitMs),
+                   f.bgfxNumDrawCalls);
+        m_bgfxStats = b;
+    } else {
+        m_bgfxStats = "";
+    }
+
+    // ---- Network detail ----
+    const auto& net = metrics.network;
+    if (net.connected) {
+        m_netStatus = net.qualityValid ? "Connected" : "Connected (measuring...)";
+
+        char b[128]; size_t n = 0;
+        AppendLine(b, sizeof(b), n, "min %d / avg %d / max %d ms | jitter %.1f ms",
+                   net.pingMinMs, net.pingAvgMs, net.pingMaxMs, static_cast<double>(net.jitterMs));
+        m_netPingDetail = b;
+
+        if (net.qualityValid) {
+            std::snprintf(b, sizeof(b), "in %.1f%% / out %.1f%%", static_cast<double>(net.packetLossInPct),
+                          static_cast<double>(net.packetLossOutPct));
+            m_netLoss = b;
+        } else {
+            m_netLoss = "measuring...";
+        }
+
+        std::snprintf(b, sizeof(b), "in %.0f kbps / out %.0f kbps | queued %d B",
+                      static_cast<double>(net.bandwidthInKbps), static_cast<double>(net.bandwidthOutKbps),
+                      net.pendingUnreliableBytes);
+        m_netBandwidth = b;
+
+        n = 0;
+        AppendLine(b, sizeof(b), n, "%u/s", net.rollbacksLastSec);
+        if (net.rollbacksLastSec > 0) {
+            AppendLine(b, sizeof(b), n, " (last desync %.3f)", static_cast<double>(net.lastDesyncDistance));
+        }
+        AppendLine(b, sizeof(b), n, " | lead %d", net.tickDelta);
+        m_netRollback = b;
+    } else {
+        m_netStatus = "Disconnected";
+        m_netPingDetail = "";
+        m_netLoss = "";
+        m_netBandwidth = "";
+        m_netRollback = "";
+    }
 
     // Notify RmlUi data model of dirty state
     if (m_dataModelHandle) {

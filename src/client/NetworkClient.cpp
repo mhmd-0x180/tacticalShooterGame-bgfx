@@ -165,13 +165,13 @@ void NetworkClient::PollIncomingPackets() noexcept {
         m_pingMs = status.m_nPing;
     }
 
-    // Periodic telemetry log (every 2.0s) confirming zero rollback corrections
+    // Periodic telemetry log (every 2.0s) confirming rollback corrections
     const auto now = std::chrono::steady_clock::now();
     if (now - m_lastPingLogTime >= std::chrono::seconds(2)) {
         m_lastPingLogTime = now;
         const uint32_t mispredictions = m_predictionEngine.GetMispredictionCount();
-        std::cout << "[Live GNS 128Hz] Ping: " << m_pingMs << " ms | Rollback Corrections: "
-                  << mispredictions << " (Deterministic Zero-Drift Verified)" << std::endl;
+        std::cout << "[Live GNS 128Hz] Ping: " << m_pingMs << " ms | Rollback Corrections: " << mispredictions
+                  << (mispredictions == 0 ? " (zero drift)" : " (PREDICTION DRIFT)") << '\n';
     }
 }
 
@@ -182,6 +182,7 @@ void NetworkClient::HandleSnapshotPacket(const uint8_t* data, size_t sizeBytes) 
     if (packetType != PacketType::SERVER_SNAPSHOT) return;
 
     const uint32_t lastAckSeq = reader.ReadBits(32);
+    m_lastAckSeq = lastAckSeq;
     const uint32_t serverTick = reader.ReadBits(32);
     (void)serverTick;
 

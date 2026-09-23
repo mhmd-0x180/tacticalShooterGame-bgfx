@@ -183,17 +183,24 @@ PlayerStateHot StepPlayer(
     pitchDeg = std::clamp(pitchDeg, -89.0f, 89.0f);
     next.viewAngles = Vec2{pitchDeg, yawDeg};
 
-    // 2. Posture & Stance Transitions
+    // 2. Jump Impulse & Liftoff
+    // Jump liftoff is processed first so air vs ground state is deterministic before stance transitions.
+    const bool wantsJump = (cmd.buttons & ButtonFlags::JUMP) != 0;
+    if (next.onGround && wantsJump) {
+        next.velocity.z = MovementConfig::JUMP_IMPULSE;
+        next.onGround   = false;
+    }
+
+    // 3. Posture & Stance Transitions
     const bool wasCrouched = (current.flags & PlayerFlags::DUCKING) != 0;
     bool isCrouched = (cmd.buttons & ButtonFlags::DUCK) != 0;
 
-    constexpr float HULL_DELTA = KinematicConfig::STAND_HALF_H - KinematicConfig::CROUCH_HALF_H; // 36.0f - 27.0f = 9.0f
+    constexpr float HULL_DELTA = KinematicConfig::STAND_HALF_H - KinematicConfig::CROUCH_HALF_H; // 0.90m - 0.675m = 0.225m
 
     if (wasCrouched && !isCrouched) {
         // Player wants to uncrouch (stand up).
         if (next.onGround) {
-            // Check for ceiling headroom before expanding capsule from crouch (height 54) to stand (height 72).
-            // Head height increases by HULL_DELTA * 2.0f (18.0f units).
+            // Check for ceiling headroom before expanding capsule from crouch to stand.
             const Vec3 headCheckDelta{0.0f, 0.0f, HULL_DELTA * 2.0f};
             const SweepHit headHit = world.SweepCapsule(next.position, headCheckDelta, KinematicConfig::STAND_RADIUS, KinematicConfig::CROUCH_HALF_H);
 
@@ -215,7 +222,7 @@ PlayerStateHot StepPlayer(
             next.position.z -= HULL_DELTA;
         } else {
             // Mid-air crouch (jump-crouch): pull legs UP towards chest!
-            // Raising capsule center by HULL_DELTA maintains constant head/eye elevation while tucking feet up by 18 units.
+            // Raising capsule center by HULL_DELTA maintains constant head/eye elevation while tucking feet up.
             next.position.z += HULL_DELTA;
         }
     }
@@ -230,7 +237,7 @@ PlayerStateHot StepPlayer(
         maxSpeed = MovementConfig::MAX_WALK_SPEED;
     }
 
-    // 3. Directional Movement Vectors
+    // 4. Directional Movement Vectors
     constexpr float DEG2RAD = 3.14159265358979323846f / 180.0f;
     const float yawRad = yawDeg * DEG2RAD;
     const Vec3 forward{std::cos(yawRad), std::sin(yawRad), 0.0f};
@@ -249,19 +256,13 @@ PlayerStateHot StepPlayer(
         wishSpeed = 0.0f;
     }
 
-    // 4. Ground Friction & Acceleration
+    // 5. Ground Friction & Acceleration
     if (next.onGround) {
         // Scale stop speed proportionally to current max speed (40% ratio) so crouch acceleration easily
         // overcomes friction threshold, maintaining a constant steady-state speed instead of decelerating to zero.
         const float effectiveStopSpeed = std::min(MovementConfig::STOP_SPEED, maxSpeed * 0.40f);
         ApplyFriction(next.velocity, MovementConfig::FRICTION, effectiveStopSpeed, dt);
-
-        if ((cmd.buttons & ButtonFlags::JUMP) != 0) {
-            next.velocity.z = MovementConfig::JUMP_IMPULSE;
-            next.onGround = false;
-        } else {
-            Accelerate(next.velocity, wishDir, wishSpeed, MovementConfig::GROUND_ACCEL, dt);
-        }
+        Accelerate(next.velocity, wishDir, wishSpeed, MovementConfig::GROUND_ACCEL, dt);
     } else {
         Accelerate(next.velocity, wishDir, wishSpeed, MovementConfig::AIR_ACCEL_CLAMP, dt);
         next.velocity.z -= MovementConfig::GRAVITY * dt;

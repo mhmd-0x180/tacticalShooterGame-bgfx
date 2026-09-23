@@ -1,11 +1,10 @@
 #include "core/MapLoader.hpp"
 #include "core/EntityRegistry.hpp"
 #include "core/Logger.hpp"
+#include "core/GltfLoader.hpp"
 #include "simulation/CollisionWorld.hpp"
 
-#ifndef HEADLESS_SERVER
-#include "core/ResourceManager.hpp"
-#endif
+
 
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
@@ -127,20 +126,46 @@ MapLoadResult LoadMapInternal(
         return result;
     }
 
-    // 4. Resolve static geometry binary path (relative to map JSON parent directory)
+    // 4. Resolve static geometry path (relative to map JSON parent directory)
     fs::path mapFilePath(mapJsonPath);
     fs::path mapDir = mapFilePath.parent_path();
     fs::path geomPath = mapDir.empty() ? fs::path(geomPathStr) : (mapDir / geomPathStr);
     std::string resolvedGeom = geomPath.lexically_normal().generic_string();
 
-    // 5. Load collision binary geometry and pass to CollisionWorld
+    // 5. Load collision geometry (support both .glb via LoadGlb and .geom binary)
     std::vector<float> collisionVerts;
     std::vector<uint32_t> collisionIndices;
-    std::string geomError;
-    if (!LoadStaticGeometryBinary(resolvedGeom, collisionVerts, collisionIndices, &geomError)) {
-        result.errorMessage = std::format("Failed loading static geometry '{}': {}", resolvedGeom, geomError);
-        LOG_ERROR(::core::LogCategory::Resource, "MapLoader: {}", result.errorMessage);
-        return result;
+    bool loadedGeom = false;
+
+    if (geomPath.extension() == ".glb" || geomPath.extension() == ".gltf") {
+        LoadedModel glbModel;
+        if (LoadGlb(resolvedGeom, glbModel) && !glbModel.colPositions.empty()) {
+            collisionVerts   = std::move(glbModel.colPositions);
+            collisionIndices = std::move(glbModel.colIndices);
+            loadedGeom       = true;
+        }
+    }
+
+    if (!loadedGeom) {
+        std::string geomError;
+        if (LoadStaticGeometryBinary(resolvedGeom, collisionVerts, collisionIndices, &geomError)) {
+            loadedGeom = true;
+        } else {
+            // Check for sidecar .glb with same stem
+            fs::path glbCandidate = geomPath;
+            glbCandidate.replace_extension(".glb");
+            std::string resolvedGlb = glbCandidate.lexically_normal().generic_string();
+            LoadedModel glbModel;
+            if (fs::exists(resolvedGlb, ec) && LoadGlb(resolvedGlb, glbModel) && !glbModel.colPositions.empty()) {
+                collisionVerts   = std::move(glbModel.colPositions);
+                collisionIndices = std::move(glbModel.colIndices);
+                loadedGeom       = true;
+            } else {
+                result.errorMessage = std::format("Failed loading static geometry '{}': {}", resolvedGeom, geomError);
+                LOG_ERROR(::core::LogCategory::Resource, "MapLoader: {}", result.errorMessage);
+                return result;
+            }
+        }
     }
 
     const size_t vertCount = collisionVerts.size() / 3;
@@ -258,19 +283,9 @@ MapLoadResult LoadMapInternal(
             const std::string texPath  = e.value("texture", "");
 
             auto* prop = registry.AddComponent<StaticPropComponent>(id);
-
-#ifndef HEADLESS_SERVER
-            if (resourceManager != nullptr) {
-                prop->meshHandle = resourceManager->LoadMesh(meshPath);
-                if (!texPath.empty()) {
-                    prop->textureHandle = resourceManager->LoadTexture(texPath);
-                }
-            }
-#else
             (void)meshPath;
             (void)texPath;
             (void)prop;
-#endif
         } else {
             result.errorMessage = std::format("Entity at index {} has unrecognized type '{}'", i, typeStr);
             LOG_ERROR(::core::LogCategory::Resource, "MapLoader: {}", result.errorMessage);

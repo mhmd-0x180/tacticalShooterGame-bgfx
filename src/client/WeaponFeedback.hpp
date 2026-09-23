@@ -14,6 +14,7 @@ namespace simulation {
 }
 
 namespace client::renderer {
+    class BgfxRenderer;
     class ViewModelRenderer;
     class DebugLinePass;
 }
@@ -40,13 +41,12 @@ public:
     WeaponFeedback() noexcept = default;
 
     /// Sets renderer subsystem pointers for visual/audio feedback
-    void SetViewModelRenderer(renderer::ViewModelRenderer* vmRenderer) noexcept {
-        m_viewModelRenderer = vmRenderer;
+    void SetBgfxRenderer(renderer::BgfxRenderer* bgfxRenderer) noexcept {
+        m_bgfxRenderer = bgfxRenderer;
     }
 
-    void SetDebugLinePass(renderer::DebugLinePass* debugLinePass) noexcept {
-        m_debugLinePass = debugLinePass;
-    }
+    void SetViewModelRenderer(renderer::ViewModelRenderer* /*vmRenderer*/) noexcept {}
+    void SetDebugLinePass(renderer::DebugLinePass* /*debugLinePass*/) noexcept {}
 
     void SetMuzzleFlashHook(MuzzleFlashHook hook, void* userData = nullptr) noexcept {
         m_muzzleFlashHook = hook;
@@ -103,6 +103,7 @@ public:
     uint32_t                                  lastMuzzleFlashTick{0};
 
 private:
+    renderer::BgfxRenderer*     m_bgfxRenderer{nullptr};
     renderer::ViewModelRenderer* m_viewModelRenderer{nullptr};
     renderer::DebugLinePass*     m_debugLinePass{nullptr};
 

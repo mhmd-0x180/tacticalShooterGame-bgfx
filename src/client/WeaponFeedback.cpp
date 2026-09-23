@@ -1,8 +1,8 @@
 #include "WeaponFeedback.hpp"
 #include "HudOverlay.hpp"
-#include "client/renderer/ViewModelRenderer.hpp"
-#include "client/renderer/DebugLinePass.hpp"
+#include "client/renderer/BgfxRenderer.hpp"
 #include "simulation/CollisionWorld.hpp"
+#include "audio/AudioSystem.hpp"
 
 namespace client {
 
@@ -38,18 +38,8 @@ simulation::FireResult WeaponFeedback::PredictTick(
 
     // 3. Visual/Audio Dispatch (Strictly gated on first-time interactive prediction)
     if (fireResult.didFire && !isReplayingRollback) {
-        // Recoil Kick: ViewModelRenderer consumes recoilPitchDelta/recoilYawDelta directly
-        // so visual gun kick matches the actual per-shot recoil applied to camera
-        if (m_viewModelRenderer) {
-            const float absPitch = std::abs(fireResult.recoilPitchDelta);
-            const float punchScale = (absPitch > 0.05f) ? absPitch : 0.20f;
-            const float pitchKick = -0.005f * punchScale;
-            const float yawKick   =  0.006f * fireResult.recoilYawDelta;
-            m_viewModelRenderer->ApplyRecoilKick(simulation::Vec3{ yawKick, pitchKick, 0.015f });
-        }
-
         // Visible Muzzle Tracer: Compute weapon barrel tip origin using camera basis vectors
-        if (m_debugLinePass) {
+        if (m_bgfxRenderer) {
             constexpr float DEG2RAD = 3.14159265358979323846f / 180.0f;
             const float pitchRad = predictedPlayer.viewAngles.x * DEG2RAD;
             const float yawRad   = predictedPlayer.viewAngles.y * DEG2RAD;
@@ -69,27 +59,22 @@ simulation::FireResult WeaponFeedback::PredictTick(
             const simulation::Vec3 camUp = camRight.Cross(camForward).Normalized();
             const simulation::Vec3 camDown = camUp * -1.0f;
 
-            // Raycast static world geometry to find exact surface impact point and surface normal
+            // Raycast static world geometry to find exact surface impact point
             simulation::Vec3 impactPoint = fireResult.fireOrigin + fireResult.finalFireDirection * 250.0f;
-            simulation::Vec3 impactNormal{0.0f, 0.0f, 1.0f};
-            bool hitGeometry = false;
 
             if (m_collisionWorld) {
                 simulation::RaycastHit hit{};
                 if (m_collisionWorld->Raycast(fireResult.fireOrigin, fireResult.finalFireDirection, 250.0f, hit)) {
                     impactPoint = hit.hitPoint;
-                    impactNormal = hit.hitNormal;
-                    hitGeometry = true;
                 }
             }
 
             const simulation::Vec3 muzzleOrigin = fireResult.fireOrigin + (camRight * 0.18f) + (camDown * 0.12f) + (camForward * 0.35f);
-            m_debugLinePass->AddHitscanRay(muzzleOrigin, impactPoint, 0.12f, renderer::DebugColors::Cyan);
-
-            // CS/Valorant style bullet impact hole: 5.0s persistent visible decal on walls
-            if (hitGeometry) {
-                m_debugLinePass->AddBulletImpact(impactPoint, impactNormal, 5.0f, renderer::DebugColors::Yellow);
-            }
+            m_bgfxRenderer->PushLine(
+                renderer::Vec3{muzzleOrigin.x, muzzleOrigin.y, muzzleOrigin.z},
+                renderer::Vec3{impactPoint.x, impactPoint.y, impactPoint.z},
+                0x00ffffff // Cyan / White tracer (ABGR / RGBA)
+            );
         }
 
         // Muzzle Flash: Update queryable tick timestamp and optional callback hook
@@ -97,6 +82,17 @@ simulation::FireResult WeaponFeedback::PredictTick(
         if (m_muzzleFlashHook) {
             m_muzzleFlashHook(currentTick, m_muzzleFlashUserData);
         }
+
+        // First-Person Gunshot Audio: Direct 2D stereo (centered, zero spatial lag while moving)
+        const auto soundId = (def.weaponId == simulation::WeaponId::Phantom)
+            ? audio::SoundId::WeaponPhantomFire
+            : audio::SoundId::WeaponVandalFire;
+        audio::AudioSystem::Get().PlaySound2D(
+            soundId,
+            1.0f,
+            1.0f,
+            audio::AudioCategory::Weapon
+        );
     }
 
     // 4. Logging & Diagnostics: Log only on state transition, guarded by cl_showtelemetry

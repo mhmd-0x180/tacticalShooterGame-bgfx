@@ -26,7 +26,7 @@
 #endif
 
 #include "core/CrashHandler.hpp"
-#include "core/GltfImporter.hpp"
+#include "core/GltfLoader.hpp"
 #include "core/StateVerification.hpp"
 #include "core/BitStream.hpp"
 #include "core/RingBuffer.hpp"
@@ -77,7 +77,11 @@ struct BotSlot {
     BotState                    botState{};
     simulation::PlayerStateHot  playerState{};
 };
+
 static std::array<BotSlot, MAX_BOTS> g_bots{};
+static float g_baseSpawnZ = 0.0f;
+static simulation::Vec3 g_mapSpawnPos{0.0f, 0.0f, 0.5f};
+static bool g_hasMapSpawn = false;
 
 void SignalHandler(int) {
     g_running.store(false, std::memory_order_relaxed);
@@ -87,9 +91,6 @@ void SignalHandler(int) {
 // Server Physical Arena Setup (Identical to Client glTF Map Geometry)
 // -----------------------------------------------------------------------------
 void InitializeArenaGeometry() {
-    std::vector<float>    physicsVerts;
-    std::vector<uint32_t> physicsIndices;
-
     auto resolveMap = [](const std::string& filename) -> std::string {
         const std::string searchPaths[] = {
             "assets/maps/" + filename,
@@ -97,6 +98,10 @@ void InitializeArenaGeometry() {
             "../assets/maps/" + filename,
             "../../assets/maps/" + filename,
             "../../../assets/maps/" + filename,
+            "assets/models/" + filename,
+            "bin/assets/models/" + filename,
+            "../assets/models/" + filename,
+            "../../assets/models/" + filename,
             filename
         };
         for (const auto& sp : searchPaths) {
@@ -107,147 +112,57 @@ void InitializeArenaGeometry() {
         return "";
     };
 
-    struct MapLoadState {
-        std::string filename;
-        std::string resolvedPath;
-        core::ImportedMesh meshData;
-        float rawMinX{1e9f}, rawMinY{1e9f}, rawMinZ{1e9f};
-        float rawMaxX{-1e9f}, rawMaxY{-1e9f}, rawMaxZ{-1e9f};
-        float rawSpanX{0.0f}, rawSpanY{0.0f}, rawSpanZ{0.0f};
-        float scaleFactor{1.0f};
-        float scaledSpanX{0.0f}, scaledSpanY{0.0f}, scaledSpanZ{0.0f};
-        float worldOffsetX{0.0f}, worldOffsetY{0.0f};
-        float groundZ{0.0f};
-        bool  loaded{false};
-    };
+    std::string mapPath = resolveMap("new_dust2.glb");
+    if (!mapPath.empty()) {
+        core::LoadedModel mapModel;
+        if (core::LoadGlb(mapPath, mapModel)) {
+            if (!mapModel.colPositions.empty() && !mapModel.colIndices.empty()) {
+                g_collisionWorld.LoadStaticMesh(
+                    mapModel.colPositions.data(),
+                    mapModel.colPositions.size() / 3,
+                    mapModel.colIndices.data(),
+                    mapModel.colIndices.size()
+                );
+            }
 
-    MapLoadState mapTest{"testMap.glb", "", {}, 1e9f, 1e9f, 1e9f, -1e9f, -1e9f, -1e9f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false};
-    MapLoadState mapIndustrial{"industrialZone.glb", "", {}, 1e9f, 1e9f, 1e9f, -1e9f, -1e9f, -1e9f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false};
+            if (mapModel.hasSpawn) {
+                g_mapSpawnPos = simulation::Vec3{
+                    mapModel.spawn[0],
+                    mapModel.spawn[1],
+                    mapModel.spawn[2] + simulation::KinematicConfig::STAND_HALF_H + 0.5f
+                };
+                g_hasMapSpawn = true;
+            } else {
+                const float spanZ = mapModel.boundsMax[2] - mapModel.boundsMin[2];
+                g_mapSpawnPos = simulation::Vec3{
+                    (mapModel.boundsMin[0] + mapModel.boundsMax[0]) * 0.5f,
+                    (mapModel.boundsMin[1] + mapModel.boundsMax[1]) * 0.5f,
+                    mapModel.boundsMin[2] + spanZ * 0.2f + simulation::KinematicConfig::STAND_HALF_H + 0.5f
+                };
+            }
 
-    auto importMapAsset = [&](MapLoadState& state) {
-        state.resolvedPath = resolveMap(state.filename);
-        if (state.resolvedPath.empty()) {
-            std::cout << "[Server] Map file '" << state.filename << "' not found in search paths." << std::endl;
-            return;
+            // Snap accurately to floor geometry below spawn point if present
+            simulation::RaycastHit spawnHit{};
+            if (g_collisionWorld.Raycast(
+                simulation::Vec3{g_mapSpawnPos.x, g_mapSpawnPos.y, g_mapSpawnPos.z + 10.0f},
+                simulation::Vec3{0.0f, 0.0f, -1.0f},
+                50.0f,
+                spawnHit
+            )) {
+                g_mapSpawnPos.z = spawnHit.hitPoint.z + simulation::KinematicConfig::STAND_HALF_H + 0.05f;
+            }
+
+            g_baseSpawnZ = g_mapSpawnPos.z;
+
+            std::cout << "[Server] Loaded map '" << mapPath << "' into Jolt Physics ("
+                      << (mapModel.colPositions.size() / 3) << " vertices, "
+                      << (mapModel.colIndices.size() / 3) << " triangles)." << std::endl;
+        } else {
+            std::cerr << "[Server] Failed to load GLB map: " << mapPath << std::endl;
         }
-
-        state.meshData = core::ImportGltfMeshAll(state.resolvedPath);
-        if (!state.meshData.success || state.meshData.vertices.empty()) {
-            std::cerr << "[Server] Failed to import map '" << state.resolvedPath << "': " << state.meshData.errorMessage << std::endl;
-            return;
-        }
-
-        for (const auto& v : state.meshData.vertices) {
-            state.rawMinX = std::min(state.rawMinX, v.pos[0]);
-            state.rawMinY = std::min(state.rawMinY, v.pos[1]);
-            state.rawMinZ = std::min(state.rawMinZ, v.pos[2]);
-            state.rawMaxX = std::max(state.rawMaxX, v.pos[0]);
-            state.rawMaxY = std::max(state.rawMaxY, v.pos[1]);
-            state.rawMaxZ = std::max(state.rawMaxZ, v.pos[2]);
-        }
-
-        state.rawSpanX = state.rawMaxX - state.rawMinX;
-        state.rawSpanY = state.rawMaxY - state.rawMinY;
-        state.rawSpanZ = state.rawMaxZ - state.rawMinZ;
-
-        state.scaleFactor = 1.0f;
-        state.groundZ = (state.rawMinZ < -0.1f) ? 0.0f : state.rawMinZ;
-
-        state.scaledSpanX = state.rawSpanX * state.scaleFactor;
-        state.scaledSpanY = state.rawSpanY * state.scaleFactor;
-        state.scaledSpanZ = state.rawSpanZ * state.scaleFactor;
-        state.loaded = true;
-
-        std::cout << "[Server] Imported map '" << state.filename << "' ("
-                  << state.scaledSpanX << "m x " << state.scaledSpanY << "m x " << state.scaledSpanZ << "m)" << std::endl;
-    };
-
-    importMapAsset(mapTest);
-    importMapAsset(mapIndustrial);
-
-    constexpr float MAP_SEPARATION_GAP = 20.0f; // 20 meters
-    if (mapTest.loaded && mapIndustrial.loaded) {
-        mapTest.worldOffsetX       = -(mapTest.scaledSpanX * 0.5f + MAP_SEPARATION_GAP * 0.5f);
-        mapTest.worldOffsetY       = 0.0f;
-        mapIndustrial.worldOffsetX = +(mapIndustrial.scaledSpanX * 0.5f + MAP_SEPARATION_GAP * 0.5f);
-        mapIndustrial.worldOffsetY = 0.0f;
-    } else if (mapTest.loaded) {
-        mapTest.worldOffsetX = 0.0f;
-        mapTest.worldOffsetY = 0.0f;
-    } else if (mapIndustrial.loaded) {
-        mapIndustrial.worldOffsetX = 0.0f;
-        mapIndustrial.worldOffsetY = 0.0f;
+    } else {
+        std::cerr << "[Server] Map file 'new_dust2.glb' not found in search paths!" << std::endl;
     }
-
-    auto appendMapGeometry = [&](const MapLoadState& state) {
-        if (!state.loaded) return;
-
-        const float centerRawX = (state.rawMinX + state.rawMaxX) * 0.5f;
-        const float centerRawY = (state.rawMinY + state.rawMaxY) * 0.5f;
-
-        const uint32_t physBase = static_cast<uint32_t>(physicsVerts.size() / 3);
-
-        physicsVerts.reserve(physicsVerts.size() + state.meshData.vertices.size() * 3);
-
-        for (const auto& v : state.meshData.vertices) {
-            const float px = (v.pos[0] - centerRawX) * state.scaleFactor + state.worldOffsetX;
-            const float py = (v.pos[1] - centerRawY) * state.scaleFactor + state.worldOffsetY;
-            const float pz = std::max(0.0f, (v.pos[2] - state.groundZ) * state.scaleFactor);
-
-            physicsVerts.push_back(px);
-            physicsVerts.push_back(py);
-            physicsVerts.push_back(pz);
-        }
-
-        physicsIndices.reserve(physicsIndices.size() + state.meshData.indices.size());
-
-        for (uint32_t idx : state.meshData.indices) {
-            physicsIndices.push_back(physBase + idx);
-        }
-    };
-
-    appendMapGeometry(mapTest);
-    appendMapGeometry(mapIndustrial);
-
-    // Physical ground plane: clean, non-overlapping 2x2 grid covering outerSize = 1000m (identical to ClientApp)
-    auto addPhysicsQuad = [&](float x0, float y0, float x1, float y1, float z) {
-        const uint32_t physBase = static_cast<uint32_t>(physicsVerts.size() / 3);
-        const float qv[4][3] = {
-            { x0, y0, z },
-            { x1, y0, z },
-            { x1, y1, z },
-            { x0, y1, z }
-        };
-        for (const auto& p : qv) {
-            physicsVerts.push_back(p[0]);
-            physicsVerts.push_back(p[1]);
-            physicsVerts.push_back(p[2]);
-        }
-        physicsIndices.push_back(physBase + 0);
-        physicsIndices.push_back(physBase + 1);
-        physicsIndices.push_back(physBase + 2);
-        physicsIndices.push_back(physBase + 2);
-        physicsIndices.push_back(physBase + 3);
-        physicsIndices.push_back(physBase + 0);
-    };
-
-    constexpr float outerSize = 1000.0f;
-    constexpr float groundZ   = 0.0f;
-    addPhysicsQuad(-outerSize, -outerSize, 0.0f, 0.0f, groundZ);
-    addPhysicsQuad(0.0f, -outerSize, outerSize, 0.0f, groundZ);
-    addPhysicsQuad(-outerSize, 0.0f, 0.0f, outerSize, groundZ);
-    addPhysicsQuad(0.0f, 0.0f, outerSize, outerSize, groundZ);
-
-    g_collisionWorld.LoadStaticMesh(
-        physicsVerts.data(),
-        physicsVerts.size() / 3,
-        physicsIndices.data(),
-        physicsIndices.size()
-    );
-
-    std::cout << "[Server] Physical arena geometry loaded into Jolt Physics ("
-              << (physicsVerts.size() / 3) << " vertices, "
-              << (physicsIndices.size() / 3) << " triangles)." << std::endl;
 }
 
 // -----------------------------------------------------------------------------
@@ -280,10 +195,14 @@ void OnConnectionStatusChanged(SteamNetConnectionStatusChangedCallback_t* info) 
                 client.lastSimulatedSeq = 0;
                 client.commandQueue.Clear();
 
-                // Initialize spawn state: offset by slot so multiple clients spawn near each other without intersecting
+                // Initialize spawn state matching exact map spawn coordinates
                 client.state = simulation::PlayerStateHot{};
-                const float spawnX = (slot == 0) ? -2.5f : (slot == 1) ? 2.5f : static_cast<float>((slot - 1) * 3);
-                client.state.position = simulation::Vec3{spawnX, -5.0f, simulation::KinematicConfig::STAND_HALF_H};
+                const float spawnOffset = (slot == 0) ? 0.0f : static_cast<float>(slot) * 1.5f;
+                client.state.position = simulation::Vec3{
+                    g_mapSpawnPos.x + spawnOffset,
+                    g_mapSpawnPos.y,
+                    g_mapSpawnPos.z
+                };
                 client.state.velocity = simulation::Vec3{0.0f, 0.0f, 0.0f};
                 client.state.viewAngles = simulation::Vec2{0.0f, 90.0f};
                 client.state.health   = 100;
@@ -291,7 +210,8 @@ void OnConnectionStatusChanged(SteamNetConnectionStatusChangedCallback_t* info) 
                 client.state.onGround = true;
 
                 std::cout << "[Server] Client accepted into slot " << slot
-                          << " at spawn (" << spawnX << ", -5.0, " << simulation::KinematicConfig::STAND_HALF_H << ")" << std::endl;
+                          << " at spawn (" << client.state.position.x << ", "
+                          << client.state.position.y << ", " << client.state.position.z << ")" << std::endl;
             } else {
                 std::cerr << "[Server] Server is full! Rejecting." << std::endl;
                 g_netSockets->CloseConnection(info->m_hConn, 1001, "Server full", false);

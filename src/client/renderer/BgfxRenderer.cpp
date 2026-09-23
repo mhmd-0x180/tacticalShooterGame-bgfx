@@ -1,0 +1,515 @@
+#include "BgfxRenderer.hpp"
+#include "core/GltfLoader.hpp"
+
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wsign-conversion"
+#pragma GCC diagnostic ignored "-Wpedantic"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#endif
+
+#include <SDL3/SDL.h>
+
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+
+#include <cstdio>
+#include <fstream>
+#include <vector>
+#include <filesystem>
+#include <cmath>
+
+namespace client::renderer {
+
+namespace {
+
+bgfx::ShaderHandle LoadShader(const char* name)
+{
+    const char* dir = "dx11";
+    switch (bgfx::getRendererType()) {
+        case bgfx::RendererType::Direct3D11:
+        case bgfx::RendererType::Direct3D12: dir = "dx11";  break;
+        case bgfx::RendererType::Vulkan:     dir = "spirv"; break;
+        default:                             dir = "glsl";  break;
+    }
+
+    const std::string searchPrefixes[] = {
+        "shaders/",
+        "bin/shaders/",
+        "../shaders/",
+        "../../shaders/",
+        "../../../shaders/",
+        "TacticalShooterGame/shaders/",
+    };
+
+    const std::string exts[] = { ".bin", "" };
+
+    for (const auto& prefix : searchPrefixes) {
+        for (const auto& ext : exts) {
+            // Check prefix + dir + "/" + name + ext (e.g. shaders/dx11/vs_forward.bin)
+            std::string path = prefix + dir + "/" + name + ext;
+            if (!std::filesystem::exists(path)) {
+                // Also check directly without dir (e.g. shaders/vs_forward.bin)
+                path = prefix + name + ext;
+            }
+            if (!std::filesystem::exists(path)) continue;
+
+            std::ifstream f(path, std::ios::binary | std::ios::ate);
+            if (!f) continue;
+            std::streamsize size = f.tellg();
+            f.seekg(0);
+            const bgfx::Memory* mem = bgfx::alloc((uint32_t)size + 1);
+            f.read((char*)mem->data, size);
+            mem->data[mem->size - 1] = '\0';
+            bgfx::ShaderHandle h = bgfx::createShader(mem);
+            bgfx::setName(h, name);
+            return h;
+        }
+    }
+    std::fprintf(stderr, "[BgfxRenderer] missing shader '%s'\n", name);
+    return BGFX_INVALID_HANDLE;
+}
+
+} // namespace
+
+void BgfxRenderer::Frustum::Extract(const float* vp) noexcept
+{
+    // The view and projection matrices in our pipeline are column-major (OpenGL/DirectX standard layout):
+    // Columns are:
+    // col0 = (vp[0], vp[1], vp[2], vp[3])
+    // col1 = (vp[4], vp[5], vp[6], vp[7])
+    // col2 = (vp[8], vp[9], vp[10], vp[11])
+    // col3 = (vp[12], vp[13], vp[14], vp[15])
+    //
+    // For a column-major matrix, clip-space vector is v_clip = M * v_world:
+    // row 0: (vp[0], vp[4], vp[8],  vp[12])
+    // row 1: (vp[1], vp[5], vp[9],  vp[13])
+    // row 2: (vp[2], vp[6], vp[10], vp[14])
+    // row 3: (vp[3], vp[7], vp[11], vp[15])
+    //
+    // Frustum planes:
+    // Left:   row3 + row0
+    // Right:  row3 - row0
+    // Bottom: row3 + row1
+    // Top:    row3 - row1
+    // Near:   row2 (for [0, 1] range) or row3 + row2 (for [-1, 1])
+    // Far:    row3 - row2
+    const float rawPlanes[6][4] = {
+        { vp[3] + vp[0], vp[7] + vp[4], vp[11] + vp[8],  vp[15] + vp[12] }, // Left
+        { vp[3] - vp[0], vp[7] - vp[4], vp[11] - vp[8],  vp[15] - vp[12] }, // Right
+        { vp[3] + vp[1], vp[7] + vp[5], vp[11] + vp[9],  vp[15] + vp[13] }, // Bottom
+        { vp[3] - vp[1], vp[7] - vp[5], vp[11] - vp[9],  vp[15] - vp[13] }, // Top
+        { vp[2],         vp[6],         vp[10],          vp[14]          }, // Near [0, 1]
+        { vp[3] - vp[2], vp[7] - vp[6], vp[11] - vp[10], vp[15] - vp[14] }  // Far
+    };
+
+    for (int i = 0; i < 6; ++i) {
+        const float lenSq = rawPlanes[i][0] * rawPlanes[i][0] +
+                            rawPlanes[i][1] * rawPlanes[i][1] +
+                            rawPlanes[i][2] * rawPlanes[i][2];
+        const float invLen = (lenSq > 1e-8f) ? (1.0f / std::sqrt(lenSq)) : 0.0f;
+        planes[i].normal[0] = rawPlanes[i][0] * invLen;
+        planes[i].normal[1] = rawPlanes[i][1] * invLen;
+        planes[i].normal[2] = rawPlanes[i][2] * invLen;
+        planes[i].dist      = rawPlanes[i][3] * invLen;
+    }
+}
+
+bool BgfxRenderer::Frustum::IntersectsAABB(const AABB& aabb, const float* worldMtx) const noexcept
+{
+    // Compute center and extents in local space
+    const float localCenter[3] = {
+        (aabb.min[0] + aabb.max[0]) * 0.5f,
+        (aabb.min[1] + aabb.max[1]) * 0.5f,
+        (aabb.min[2] + aabb.max[2]) * 0.5f
+    };
+    const float localExtent[3] = {
+        (aabb.max[0] - aabb.min[0]) * 0.5f,
+        (aabb.max[1] - aabb.min[1]) * 0.5f,
+        (aabb.max[2] - aabb.min[2]) * 0.5f
+    };
+
+    // In column-major format (OpenGL/Direct3D standard):
+    // worldCenter = M * localCenter + translation
+    // col0 = (worldMtx[0], worldMtx[1], worldMtx[2])
+    // col1 = (worldMtx[4], worldMtx[5], worldMtx[6])
+    // col2 = (worldMtx[8], worldMtx[9], worldMtx[10])
+    // col3 = translation (worldMtx[12], worldMtx[13], worldMtx[14])
+    float worldCenter[3] = {
+        worldMtx ? worldMtx[12] : 0.0f,
+        worldMtx ? worldMtx[13] : 0.0f,
+        worldMtx ? worldMtx[14] : 0.0f
+    };
+    if (worldMtx) {
+        worldCenter[0] += localCenter[0] * worldMtx[0] + localCenter[1] * worldMtx[4] + localCenter[2] * worldMtx[8];
+        worldCenter[1] += localCenter[0] * worldMtx[1] + localCenter[1] * worldMtx[5] + localCenter[2] * worldMtx[9];
+        worldCenter[2] += localCenter[0] * worldMtx[2] + localCenter[1] * worldMtx[6] + localCenter[2] * worldMtx[10];
+    } else {
+        worldCenter[0] = localCenter[0];
+        worldCenter[1] = localCenter[1];
+        worldCenter[2] = localCenter[2];
+    }
+
+    // Effective projected radius on plane normal:
+    for (int i = 0; i < 6; ++i) {
+        const float nx = planes[i].normal[0];
+        const float ny = planes[i].normal[1];
+        const float nz = planes[i].normal[2];
+
+        float effectiveRadius = 0.0f;
+        if (worldMtx) {
+            // Projected radius along the 3 transformed box axes (columns)
+            const float dotCol0 = nx * worldMtx[0] + ny * worldMtx[1] + nz * worldMtx[2];
+            const float dotCol1 = nx * worldMtx[4] + ny * worldMtx[5] + nz * worldMtx[6];
+            const float dotCol2 = nx * worldMtx[8] + ny * worldMtx[9] + nz * worldMtx[10];
+            effectiveRadius = localExtent[0] * std::abs(dotCol0) +
+                              localExtent[1] * std::abs(dotCol1) +
+                              localExtent[2] * std::abs(dotCol2);
+        } else {
+            effectiveRadius = localExtent[0] * std::abs(nx) +
+                              localExtent[1] * std::abs(ny) +
+                              localExtent[2] * std::abs(nz);
+        }
+
+        const float signedDist = (nx * worldCenter[0] + ny * worldCenter[1] + nz * worldCenter[2]) + planes[i].dist;
+        if (signedDist < -effectiveRadius) {
+            return false; // Fully behind plane -> culled
+        }
+    }
+    return true;
+}
+
+bool BgfxRenderer::Init(SDL_Window* window, int w, int h, bgfx::RendererType::Enum backend)
+{
+    mW = w; mH = h;
+
+    bgfx::renderFrame();   // caller pumps SDL events on the main thread; bgfx gets its own render thread after init()
+
+    bgfx::Init init;
+    init.type = backend;
+#if defined(_WIN32)
+    init.swapChain.nwh = SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+#elif defined(__linux__)
+    init.swapChain.ndt = SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr);
+    init.swapChain.nwh = (void*)SDL_GetNumberProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
+#endif
+    init.swapChain.width   = (uint32_t)w;
+    init.swapChain.height  = (uint32_t)h;
+    init.swapChain.flags   = BGFX_RESET_VSYNC | BGFX_RESET_MSAA_X4;
+    init.reset             = BGFX_RESET_VSYNC | BGFX_RESET_MSAA_X4;
+    if (!bgfx::init(init)) return false;
+
+    bgfx::setViewClear(VIEW_MAIN, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x202030ff, 1.0f, 0);
+    bgfx::setViewClear(VIEW_VIEWMODEL, BGFX_CLEAR_DEPTH, 0, 1.0f, 0);   // depth-only clear: viewmodel never clips into world
+    bgfx::setViewClear(VIEW_UI, BGFX_CLEAR_NONE, 0, 1.0f, 0);           // UI renders directly over 3D & viewmodel
+    const bgfx::ViewId viewOrder[3] = { VIEW_MAIN, VIEW_VIEWMODEL, VIEW_UI };
+    bgfx::setViewOrder(0, 3, viewOrder);
+    bgfx::setDebug(BGFX_DEBUG_NONE);
+
+    mLayout.begin()
+        .add(bgfx::Attrib::Position,  3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Normal,    3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Color0,    4, bgfx::AttribType::Uint8, true)
+        .end();
+
+    bgfx::ShaderHandle vs = LoadShader("vs_forward");
+    bgfx::ShaderHandle fs = LoadShader("fs_forward");
+    if (!bgfx::isValid(vs) || !bgfx::isValid(fs)) { bgfx::shutdown(); return false; }
+    mProgram = bgfx::createProgram(vs, fs, true);
+
+    bgfx::ShaderHandle lvs = LoadShader("vs_line");
+    bgfx::ShaderHandle lfs = LoadShader("fs_line");
+    if (bgfx::isValid(lvs) && bgfx::isValid(lfs)) mLineProgram = bgfx::createProgram(lvs, lfs, true);
+
+    uSampler    = bgfx::createUniform("s_diffuse",   bgfx::UniformType::Sampler);
+    uLightDir   = bgfx::createUniform("u_lightDir",  bgfx::UniformType::Vec4);
+    uLightColor = bgfx::createUniform("u_lightColor",bgfx::UniformType::Vec4);
+
+    const uint8_t white[4] = {255, 255, 255, 255};
+    mWhiteTex = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_NONE, bgfx::copy(white, 4));
+    return true;
+}
+
+uint32_t BgfxRenderer::UploadModel(const core::LoadedModel& model)
+{
+    GpuModel gm;
+    gm.submeshes.reserve(model.renderChunks.size());
+
+    const float inf = std::numeric_limits<float>::max();
+    gm.aabb.min[0] = gm.aabb.min[1] = gm.aabb.min[2] = inf;
+    gm.aabb.max[0] = gm.aabb.max[1] = gm.aabb.max[2] = -inf;
+
+    for (const core::MeshChunk& sm : model.renderChunks) {
+        if (sm.indices.empty()) continue;
+        GpuSubmesh gs;
+        gs.vb = bgfx::createVertexBuffer(
+            bgfx::copy(sm.vertices.data(), (uint32_t)(sm.vertices.size() * sizeof(core::Vertex))), mLayout);
+        gs.ib = bgfx::createIndexBuffer(
+            bgfx::copy(sm.indices.data(), (uint32_t)(sm.indices.size() * sizeof(uint32_t))), BGFX_BUFFER_INDEX32);
+        if (sm.imageIndex >= 0 && (size_t)sm.imageIndex < model.images.size()) {
+            const core::ImageData& img = model.images[sm.imageIndex];
+            gs.diffuse = bgfx::createTexture2D((uint16_t)img.width, (uint16_t)img.height, false, 1,
+                bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_NONE,
+                bgfx::copy(img.rgba.data(), (uint32_t)img.rgba.size()));
+        } else {
+            gs.diffuse = mWhiteTex;
+        }
+        gs.hasAlpha = sm.hasAlpha;
+
+        // Calculate submesh local AABB
+        gs.aabb.min[0] = gs.aabb.min[1] = gs.aabb.min[2] = inf;
+        gs.aabb.max[0] = gs.aabb.max[1] = gs.aabb.max[2] = -inf;
+        for (const auto& v : sm.vertices) {
+            for (int k = 0; k < 3; ++k) {
+                gs.aabb.min[k] = std::min(gs.aabb.min[k], v.pos[k]);
+                gs.aabb.max[k] = std::max(gs.aabb.max[k], v.pos[k]);
+                gm.aabb.min[k] = std::min(gm.aabb.min[k], v.pos[k]);
+                gm.aabb.max[k] = std::max(gm.aabb.max[k], v.pos[k]);
+            }
+        }
+
+        gm.submeshes.push_back(gs);
+    }
+    mModels.push_back(std::move(gm));
+    return (uint32_t)mModels.size() - 1;
+}
+
+void BgfxRenderer::PushLine(const Vec3& a, const Vec3& b, uint32_t rgba)
+{
+    mLines.push_back({a, b, rgba});
+}
+
+void BgfxRenderer::BeginFrame(const float* viewMtx, const float* projMtx)
+{
+    bgfx::setViewRect(VIEW_MAIN, 0, 0, (uint16_t)mW, (uint16_t)mH);
+    bgfx::setViewTransform(VIEW_MAIN, viewMtx, projMtx);
+    bgfx::setViewRect(VIEW_VIEWMODEL, 0, 0, (uint16_t)mW, (uint16_t)mH);
+    bgfx::setViewTransform(VIEW_VIEWMODEL, viewMtx, projMtx);   // proj overridden per-call in DrawViewModel
+    bgfx::touch(VIEW_MAIN);
+
+    // Compute View-Projection Matrix (Column-Major: VP = Proj * View) and extract frustum planes
+    if (viewMtx && projMtx) {
+        float vp[16];
+        // Column-major matrix multiplication: C = A * B
+        // C[c*4 + r] = sum_k(A[k*4 + r] * B[c*4 + k]) where A = projMtx, B = viewMtx
+        for (int c = 0; c < 4; ++c) {
+            for (int r = 0; r < 4; ++r) {
+                vp[c * 4 + r] = projMtx[0 * 4 + r] * viewMtx[c * 4 + 0] +
+                                projMtx[1 * 4 + r] * viewMtx[c * 4 + 1] +
+                                projMtx[2 * 4 + r] * viewMtx[c * 4 + 2] +
+                                projMtx[3 * 4 + r] * viewMtx[c * 4 + 3];
+            }
+        }
+        mFrustum.Extract(vp);
+    }
+}
+
+void BgfxRenderer::DrawModel(uint32_t handle, const float* worldMtx)
+{
+    if (handle >= mModels.size()) return;
+    const GpuModel& model = mModels[handle];
+
+    // Quick early-out rejection: test entire model bounding box against view frustum
+    if (!mFrustum.IntersectsAABB(model.aabb, worldMtx)) {
+        return;
+    }
+
+    const float light[4] = {mDirLight.direction.x, mDirLight.direction.y, mDirLight.direction.z, mDirLight.intensity};
+    const float color[4] = {mDirLight.color.x, mDirLight.color.y, mDirLight.color.z, mDirLight.specular};
+    uint64_t cullFlag = 0;
+    if (mCullMode == 1) cullFlag = BGFX_STATE_CULL_CCW;
+    else if (mCullMode == 2) cullFlag = BGFX_STATE_CULL_CW;
+
+    const uint64_t state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z |
+                           BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA | cullFlag;
+
+    for (const GpuSubmesh& sm : model.submeshes) {
+        // Fine-grained frustum culling per submesh chunk
+        if (model.submeshes.size() > 1 && !mFrustum.IntersectsAABB(sm.aabb, worldMtx)) {
+            continue;
+        }
+
+        bgfx::setTransform(worldMtx);
+        bgfx::setVertexBuffer(0, sm.vb);
+        bgfx::setIndexBuffer(sm.ib);
+        bgfx::setTexture(0, uSampler, sm.diffuse);
+        bgfx::setUniform(uLightDir, light);
+        bgfx::setUniform(uLightColor, color);
+        bgfx::setState(sm.hasAlpha ? (state | BGFX_STATE_BLEND_ALPHA) : state);
+        bgfx::submit(VIEW_MAIN, mProgram);
+    }
+}
+
+void BgfxRenderer::DrawViewModel(uint32_t handle, const float* worldMtx, float fovYRadians)
+{
+    if (handle >= mModels.size()) return;
+
+    // Build dedicated ViewModel projection matrix (60 deg FOV, near 0.02, far 10.0)
+    const float aspect = (mH > 0) ? (static_cast<float>(mW) / static_cast<float>(mH)) : 1.0f;
+    const float f = 1.0f / std::tan(fovYRadians * 0.5f);
+    const float zNear = 0.02f;
+    const float zFar  = 10.0f;
+
+    float proj[16];
+    std::fill_n(proj, 16, 0.0f);
+    proj[0]  = f / aspect;
+    proj[5]  = f;
+    proj[10] = zFar / (zNear - zFar);
+    proj[11] = -1.0f;
+    proj[14] = (zNear * zFar) / (zNear - zFar);
+
+    bgfx::setViewRect(VIEW_VIEWMODEL, 0, 0, (uint16_t)mW, (uint16_t)mH);
+    bgfx::setViewTransform(VIEW_VIEWMODEL, nullptr, proj); // View matrix is Identity; worldMtx is in view-space
+
+    uint64_t cullFlag = 0;
+    if (mCullMode == 1) cullFlag = BGFX_STATE_CULL_CCW;
+    else if (mCullMode == 2) cullFlag = BGFX_STATE_CULL_CW;
+
+    const uint64_t state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z |
+                           BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_MSAA | cullFlag;
+
+    // View-space lighting for weapon viewmodel
+    const float light[4] = {0.35f, 0.55f, 0.75f, 1.8f};
+    const float color[4] = {1.0f, 0.98f, 0.94f, 0.6f};
+
+    for (const GpuSubmesh& sm : mModels[handle].submeshes) {
+        bgfx::setTransform(worldMtx);
+        bgfx::setVertexBuffer(0, sm.vb);
+        bgfx::setIndexBuffer(sm.ib);
+        bgfx::setTexture(0, uSampler, sm.diffuse);
+        bgfx::setUniform(uLightDir, light);
+        bgfx::setUniform(uLightColor, color);
+        bgfx::setState(sm.hasAlpha ? (state | BGFX_STATE_BLEND_ALPHA) : state);
+        bgfx::submit(VIEW_VIEWMODEL, mProgram);
+    }
+}
+
+void BgfxRenderer::EndFrame(const char* /*hudText*/)
+{
+    // Debug lines (transient vertex buffer submission)
+    if (bgfx::isValid(mLineProgram) && !mLines.empty()) {
+        bgfx::VertexLayout lineLayout;
+        lineLayout.begin().add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+                          .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Uint8, true).end();
+        uint32_t vtxCount = (uint32_t)mLines.size() * 2;
+        if (bgfx::getAvailTransientVertexBuffer(vtxCount, lineLayout) >= vtxCount) {
+            bgfx::TransientVertexBuffer tvb;
+            bgfx::allocTransientVertexBuffer(&tvb, vtxCount, lineLayout);
+            struct LV { float x, y, z; uint32_t rgba; };
+            auto* out = (LV*)tvb.data;
+            for (const DebugLine& l : mLines) {
+                *out++ = {l.a.x, l.a.y, l.a.z, l.rgba};
+                *out++ = {l.b.x, l.b.y, l.b.z, l.rgba};
+            }
+            bgfx::setVertexBuffer(0, &tvb);
+            bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_PT_LINES | BGFX_STATE_DEPTH_TEST_LESS);
+            bgfx::submit(VIEW_MAIN, mLineProgram);
+        }
+    }
+    mLines.clear();
+
+    bgfx::frame();
+}
+
+BgfxRenderer::FrameStats BgfxRenderer::GetFrameStats() const noexcept
+{
+    FrameStats out{};
+    const bgfx::Stats* s = bgfx::getStats();
+    if (!s || s->cpuTimerFreq == 0) return out;
+
+    const double toMsCpu = 1000.0 / static_cast<double>(s->cpuTimerFreq);
+    const double toMsGpu = (s->gpuTimerFreq != 0) ? (1000.0 / static_cast<double>(s->gpuTimerFreq)) : 0.0;
+
+    out.cpuTimeMs           = static_cast<float>(static_cast<double>(s->cpuTimeFrame) * toMsCpu);
+    out.gpuTimeMs           = static_cast<float>(static_cast<double>(s->gpuTimeEnd - s->gpuTimeBegin) * toMsGpu);
+    out.waitRenderMs        = static_cast<float>(static_cast<double>(s->waitRender) * toMsCpu);
+    out.waitSubmitMs        = static_cast<float>(static_cast<double>(s->waitSubmit) * toMsCpu);
+    out.maxGpuLatencyFrames = static_cast<uint32_t>(s->maxGpuLatency);
+    out.numDrawCalls        = static_cast<uint32_t>(s->numDraw);
+    out.numComputeCalls     = static_cast<uint32_t>(s->numCompute);
+    out.numBlits            = static_cast<uint32_t>(s->numBlit);
+    return out;
+}
+
+void BgfxRenderer::Resize(int w, int h)
+{
+    mW = w; mH = h;
+    bgfx::SwapChain sc{};
+    sc.width  = (uint32_t)w;
+    sc.height = (uint32_t)h;
+    uint32_t msaaFlag = 0;
+    if (mMsaa == 16) msaaFlag = BGFX_RESET_MSAA_X16;
+    else if (mMsaa == 8) msaaFlag = BGFX_RESET_MSAA_X8;
+    else if (mMsaa == 4) msaaFlag = BGFX_RESET_MSAA_X4;
+    else if (mMsaa == 2) msaaFlag = BGFX_RESET_MSAA_X2;
+    const uint32_t resetFlags = (mVsync ? BGFX_RESET_VSYNC : 0) | msaaFlag;
+    sc.flags  = resetFlags;
+    bgfx::reset(resetFlags, &sc);
+}
+
+void BgfxRenderer::SetVsync(bool enabled)
+{
+    mVsync = enabled;
+    Resize(mW, mH);
+}
+
+void BgfxRenderer::ToggleMsaa()
+{
+    // Cycle: 4x -> 8x -> OFF (0x) -> 2x -> 4x
+    if (mMsaa == 4) mMsaa = 8;
+    else if (mMsaa == 8) mMsaa = 0;
+    else if (mMsaa == 0) mMsaa = 2;
+    else mMsaa = 4;
+    Resize(mW, mH);
+}
+
+void BgfxRenderer::ToggleCull()
+{
+    // Cycle: CW (default) -> CCW -> NONE -> CW
+    if (mCullMode == 2) mCullMode = 1;
+    else if (mCullMode == 1) mCullMode = 0;
+    else mCullMode = 2;
+}
+
+const char* BgfxRenderer::GetCullModeStr() const noexcept
+{
+    switch (mCullMode) {
+        case 1: return "CCW";
+        case 2: return "CW";
+        default: return "NONE";
+    }
+}
+
+const char* BgfxRenderer::GetBackendStr() const noexcept
+{
+    switch (bgfx::getRendererType()) {
+        case bgfx::RendererType::Direct3D11: return "Direct3D 11";
+        case bgfx::RendererType::Direct3D12: return "Direct3D 12";
+        case bgfx::RendererType::Vulkan:     return "Vulkan";
+        case bgfx::RendererType::OpenGL:     return "OpenGL";
+        default:                             return "Unknown";
+    }
+}
+
+void BgfxRenderer::Shutdown()
+{
+    for (GpuModel& m : mModels)
+        for (GpuSubmesh& s : m.submeshes) {
+            bgfx::destroy(s.vb);
+            bgfx::destroy(s.ib);
+            if (s.diffuse.idx != mWhiteTex.idx && bgfx::isValid(s.diffuse)) bgfx::destroy(s.diffuse);
+        }
+    mModels.clear();
+    if (bgfx::isValid(mWhiteTex))    bgfx::destroy(mWhiteTex);
+    if (bgfx::isValid(uSampler))     bgfx::destroy(uSampler);
+    if (bgfx::isValid(uLightDir))    bgfx::destroy(uLightDir);
+    if (bgfx::isValid(uLightColor))  bgfx::destroy(uLightColor);
+    if (bgfx::isValid(mProgram))     bgfx::destroy(mProgram);
+    if (bgfx::isValid(mLineProgram)) bgfx::destroy(mLineProgram);
+    bgfx::shutdown();
+}
+
+} // namespace client::renderer

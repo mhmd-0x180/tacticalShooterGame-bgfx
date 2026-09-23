@@ -38,7 +38,6 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if(CMAKE_GENERATOR MATCHES "Ninja")
     message(STATUS "[Build System] Configured with Ninja generator for ultra-fast parallel builds.")
     if(MSVC)
-        # /FS: Forces synchronous PDB writes to allow parallel cl.exe processes under Ninja
         add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/FS>)
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-fcolor-diagnostics>)
@@ -118,8 +117,7 @@ else()
     endif()
 
     # Statically link the MinGW/GCC runtime on Windows so client.exe/server.exe
-    # do not depend on libstdc++-6.dll, libgcc_s_seh-1.dll, or
-    # libwinpthread-1.dll being present/on PATH at runtime.
+    # do not depend on libstdc++-6.dll, libgcc_s_seh-1.dll, or libwinpthread-1.dll
     if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         target_link_options(project_warnings_and_optimizations INTERFACE
             -static-libgcc
@@ -133,7 +131,6 @@ endif()
 # -----------------------------------------------------------------------------
 # System & Graphics Dependencies
 # -----------------------------------------------------------------------------
-find_package(Vulkan REQUIRED)
 find_package(Threads REQUIRED)
 
 # -----------------------------------------------------------------------------
@@ -149,21 +146,7 @@ elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/extern/SDL/CMakeLists.txt")
     add_subdirectory(extern/SDL EXCLUDE_FROM_ALL)
 endif()
 
-# 2. Volk Configuration
-set(VOLK_INSTALL OFF CACHE BOOL "" FORCE)
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/extern/volk/CMakeLists.txt")
-    add_subdirectory(extern/volk EXCLUDE_FROM_ALL)
-endif()
-
-# 3. VulkanMemoryAllocator (VMA) Configuration
-set(VMA_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/extern/VMA/CMakeLists.txt")
-    add_subdirectory(extern/VMA EXCLUDE_FROM_ALL)
-elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/extern/VulkanMemoryAllocator/CMakeLists.txt")
-    add_subdirectory(extern/VulkanMemoryAllocator EXCLUDE_FROM_ALL)
-endif()
-
-# 4. Jolt Physics Configuration
+# 2. Jolt Physics Configuration
 set(TARGET_UNIT_TESTS OFF CACHE BOOL "" FORCE)
 set(TARGET_HELLO_WORLD OFF CACHE BOOL "" FORCE)
 set(TARGET_PERFORMANCE_TEST OFF CACHE BOOL "" FORCE)
@@ -171,9 +154,6 @@ set(TARGET_SAMPLES OFF CACHE BOOL "" FORCE)
 set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE)
 
 # Workaround for GCC PR target/54412 on 64-bit Windows:
-# GCC cannot reliably maintain 32-byte stack alignment with -mavx/-mavx2 under the 16-byte
-# Windows x64 ABI, causing 0xC0000005 crashes on vmovdqa in std::format.
-# Switching Jolt to SSE4.2 uses 128-bit XMM registers (16-byte alignment), matching Windows natively.
 if(WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     set(USE_AVX512 OFF CACHE BOOL "" FORCE)
     set(USE_AVX2 OFF CACHE BOOL "" FORCE)
@@ -191,10 +171,6 @@ elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/extern/JoltPhysics/CMakeLists.txt")
 endif()
 
 # 5. GameNetworkingSockets Configuration
-# Uses MSYS2's system Protobuf (shared) via CMAKE_PREFIX_PATH above.
-# libprotobuf.dll must be reachable at runtime via PATH
-# (C:\msys64\mingw64\bin) or copied next to the built executables.
-# Avoid OpenSSL requirement on Windows by using native BCrypt instead.
 if(WIN32)
     set(USE_CRYPTO "BCrypt" CACHE STRING "Crypto library for AES/SHA256" FORCE)
     set(USE_CRYPTO25519 "BCrypt" CACHE STRING "Crypto library for Ed25519/Curve25519" FORCE)
@@ -209,6 +185,7 @@ set(BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/extern/GameNetworkingSockets/CMakeLists.txt")
     add_subdirectory(extern/GameNetworkingSockets EXCLUDE_FROM_ALL)
 endif()
+
 # 6. RmlUi Configuration for UI
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(RMLUI_SAMPLES OFF CACHE BOOL "" FORCE)
@@ -217,10 +194,26 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/extern/RmlUi/CMakeLists.txt")
     add_subdirectory(extern/RmlUi EXCLUDE_FROM_ALL)
 endif()
 
+# 7. bgfx, bx, bimg, bgfx.cmake Configuration
+set(BGFX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(BGFX_BUILD_TOOLS_TEXTURE OFF CACHE BOOL "" FORCE)
+set(BGFX_BUILD_TOOLS_GEOMETRY OFF CACHE BOOL "" FORCE)
+set(BGFX_INSTALL OFF CACHE BOOL "" FORCE)
+
+# Point bgfx.cmake to sibling submodule directories in extern/
+set(BX_DIR "${CMAKE_CURRENT_SOURCE_DIR}/extern/bx" CACHE PATH "Location of bx." FORCE)
+set(BIMG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/extern/bimg" CACHE PATH "Location of bimg." FORCE)
+set(BGFX_DIR "${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx" CACHE PATH "Location of bgfx." FORCE)
+
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx.cmake/CMakeLists.txt")
+    add_subdirectory(extern/bgfx.cmake EXCLUDE_FROM_ALL)
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/CMakeLists.txt")
+    add_subdirectory(extern/bgfx EXCLUDE_FROM_ALL)
+endif()
+
 # -----------------------------------------------------------------------------
 # Target 1: libsimulation (Deterministic Static Simulation Library)
 # -----------------------------------------------------------------------------
-# Pure simulation library: zero rendering, zero windowing, zero direct sockets
 add_library(simulation STATIC
     src/core/CrashHandler.cpp
     src/core/Logger.cpp
@@ -228,6 +221,7 @@ add_library(simulation STATIC
     src/simulation/PlayerController.cpp
     src/simulation/WeaponSystem.cpp
     src/simulation/CollisionWorld.cpp
+    src/simulation/SimulationThread.cpp
 )
 add_library(libsimulation ALIAS simulation)
 
@@ -271,7 +265,9 @@ add_executable(server
     src/server/ServerConsoleInput.cpp
     src/server/BotController.cpp
     src/core/EntityRegistry.cpp
+    src/core/JobSystem.cpp
     src/core/GltfImporter.cpp
+    src/core/GltfLoader.cpp
     src/core/MapLoader.cpp
 )
 
@@ -283,6 +279,7 @@ target_include_directories(server
     SYSTEM PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/extern/GameNetworkingSockets/include
         ${CMAKE_CURRENT_SOURCE_DIR}/extern/cgltf
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/stb
         ${CMAKE_CURRENT_SOURCE_DIR}/extern/SDL3/include
 )
 
@@ -315,46 +312,41 @@ add_executable(client
     src/client/ClientConsoleOverlay.cpp
     src/client/MenuSystem.cpp
     src/client/HudOverlay.cpp
-    src/client/renderer/VulkanContext.cpp
-    src/client/renderer/VulkanDebug.cpp
-    src/client/renderer/GpuProfiler.cpp
-    src/client/renderer/RenderPassForward.cpp
-    src/client/renderer/ClusteredLighting.cpp
-    src/client/renderer/MeshBuffer.cpp
-    src/client/renderer/VulkanTextureUpload.cpp
-    src/client/renderer/ForwardRenderer.cpp
-    src/client/renderer/ViewModelRenderer.cpp
-    src/client/renderer/DebugLinePass.cpp
+    src/client/renderer/BgfxRenderer.cpp
+    src/client/renderer/RmlUiSystemInterface.cpp
     src/client/renderer/RmlUiRenderInterface.cpp
-    src/core/ResourceManager.cpp
+    src/client/audio/AudioSystem.cpp
     src/core/EntityRegistry.cpp
-    src/core/GltfImporter.cpp
+    src/core/JobSystem.cpp
+    src/core/GltfLoader.cpp
     src/core/MapLoader.cpp
 )
 
 target_include_directories(client
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/client
-        ${Vulkan_INCLUDE_DIRS}
     SYSTEM PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/extern
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/VMA/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/bx/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/bimg/include
         ${CMAKE_CURRENT_SOURCE_DIR}/extern/GameNetworkingSockets/include
         ${CMAKE_CURRENT_SOURCE_DIR}/extern/SDL3/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/volk
         ${CMAKE_CURRENT_SOURCE_DIR}/extern/RmlUi/Include
         ${CMAKE_CURRENT_SOURCE_DIR}/extern/cgltf
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/stb
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/miniaudio
 )
 
 target_link_libraries(client
     PRIVATE
         simulation
         project_warnings_and_optimizations
+        bgfx
+        bx
+        bimg
         SDL3::SDL3
-        volk
-        VulkanMemoryAllocator
         GameNetworkingSockets
-        Vulkan::Vulkan
         Threads::Threads
 )
 
@@ -366,78 +358,158 @@ endif()
 target_compile_definitions(client PRIVATE RMLUI_STATIC_LIB)
 
 if(WIN32)
-    target_link_libraries(client PRIVATE ws2_32)
+    target_link_libraries(client PRIVATE ws2_32 d3d11 dxgi)
 endif()
 
-# Compile Shaders to SPIR-V if glslc or glslangValidator is available
-find_program(GLSLC_EXECUTABLE NAMES glslc glslangValidator HINTS $ENV{VULKAN_SDK}/bin C:/VulkanSDK/*/bin C:/msys64/mingw64/bin C:/mingw64/bin)
-if(GLSLC_EXECUTABLE)
+# -----------------------------------------------------------------------------
+# bgfx Shader Compilation
+# -----------------------------------------------------------------------------
+set(BGFX_SHADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+set(BGFX_SHADER_OUT_DIR "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders")
+
+file(MAKE_DIRECTORY "${BGFX_SHADER_OUT_DIR}/dx11")
+file(MAKE_DIRECTORY "${BGFX_SHADER_OUT_DIR}/spirv")
+
+# If bgfx.cmake's bgfx_compile_shaders is defined, use it with TYPE flags
+if(COMMAND bgfx_compile_shaders)
+    bgfx_compile_shaders(
+        TYPE VERTEX
+        SHADERS
+            ${BGFX_SHADERS_DIR}/vs_forward.sc
+            ${BGFX_SHADERS_DIR}/vs_line.sc
+        VARYING_DEF ${BGFX_SHADERS_DIR}/varying.def.sc
+        OUTPUT_DIR ${BGFX_SHADER_OUT_DIR}
+        INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
+    )
+    bgfx_compile_shaders(
+        TYPE VERTEX
+        SHADERS
+            ${BGFX_SHADERS_DIR}/vs_rmlui.sc
+        VARYING_DEF ${BGFX_SHADERS_DIR}/varying.def.sc
+        OUTPUT_DIR ${BGFX_SHADER_OUT_DIR}
+        INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
+    )
+    bgfx_compile_shaders(
+        TYPE FRAGMENT
+        SHADERS
+            ${BGFX_SHADERS_DIR}/fs_forward.sc
+            ${BGFX_SHADERS_DIR}/fs_line.sc
+            ${BGFX_SHADERS_DIR}/fs_rmlui.sc
+        VARYING_DEF ${BGFX_SHADERS_DIR}/varying.def.sc
+        OUTPUT_DIR ${BGFX_SHADER_OUT_DIR}
+        INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
+    )
+endif()
+
+# Fallback / explicit custom commands for shaderc
+if(TARGET shaderc)
+    # DX11
     add_custom_command(
-        OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/shaders/rmlui.vert.spv
-        COMMAND ${GLSLC_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/rmlui.vert -o ${CMAKE_CURRENT_SOURCE_DIR}/shaders/rmlui.vert.spv
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/rmlui.vert
-        COMMENT "Compiling rmlui.vert to SPIR-V..."
+        OUTPUT ${BGFX_SHADER_OUT_DIR}/dx11/vs_forward.bin
+        COMMAND shaderc -f ${BGFX_SHADERS_DIR}/vs_forward.sc -o ${BGFX_SHADER_OUT_DIR}/dx11/vs_forward.bin --type vertex --platform windows -p s_5_0 -O 3 --varyingdef ${BGFX_SHADERS_DIR}/varying.def.sc -i ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
+        DEPENDS ${BGFX_SHADERS_DIR}/vs_forward.sc ${BGFX_SHADERS_DIR}/varying.def.sc
+        COMMENT "Compiling vs_forward.sc to DX11..."
     )
     add_custom_command(
-        OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/shaders/rmlui.frag.spv
-        COMMAND ${GLSLC_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/rmlui.frag -o ${CMAKE_CURRENT_SOURCE_DIR}/shaders/rmlui.frag.spv
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/rmlui.frag
-        COMMENT "Compiling rmlui.frag to SPIR-V..."
+        OUTPUT ${BGFX_SHADER_OUT_DIR}/dx11/fs_forward.bin
+        COMMAND shaderc -f ${BGFX_SHADERS_DIR}/fs_forward.sc -o ${BGFX_SHADER_OUT_DIR}/dx11/fs_forward.bin --type fragment --platform windows -p s_5_0 -O 3 --varyingdef ${BGFX_SHADERS_DIR}/varying.def.sc -i ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
+        DEPENDS ${BGFX_SHADERS_DIR}/fs_forward.sc ${BGFX_SHADERS_DIR}/varying.def.sc
+        COMMENT "Compiling fs_forward.sc to DX11..."
     )
     add_custom_command(
-        OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/shaders/forward_opaque.vert.spv
-        COMMAND ${GLSLC_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/forward_opaque.vert -o ${CMAKE_CURRENT_SOURCE_DIR}/shaders/forward_opaque.vert.spv
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/forward_opaque.vert
-        COMMENT "Compiling forward_opaque.vert to SPIR-V..."
+        OUTPUT ${BGFX_SHADER_OUT_DIR}/dx11/vs_line.bin
+        COMMAND shaderc -f ${BGFX_SHADERS_DIR}/vs_line.sc -o ${BGFX_SHADER_OUT_DIR}/dx11/vs_line.bin --type vertex --platform windows -p s_5_0 -O 3 --varyingdef ${BGFX_SHADERS_DIR}/varying.def.sc -i ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
+        DEPENDS ${BGFX_SHADERS_DIR}/vs_line.sc ${BGFX_SHADERS_DIR}/varying.def.sc
+        COMMENT "Compiling vs_line.sc to DX11..."
     )
     add_custom_command(
-        OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/shaders/forward_opaque.frag.spv
-        COMMAND ${GLSLC_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/forward_opaque.frag -o ${CMAKE_CURRENT_SOURCE_DIR}/shaders/forward_opaque.frag.spv
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/forward_opaque.frag
-        COMMENT "Compiling forward_opaque.frag to SPIR-V..."
+        OUTPUT ${BGFX_SHADER_OUT_DIR}/dx11/fs_line.bin
+        COMMAND shaderc -f ${BGFX_SHADERS_DIR}/fs_line.sc -o ${BGFX_SHADER_OUT_DIR}/dx11/fs_line.bin --type fragment --platform windows -p s_5_0 -O 3 --varyingdef ${BGFX_SHADERS_DIR}/varying.def.sc -i ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
+        DEPENDS ${BGFX_SHADERS_DIR}/fs_line.sc ${BGFX_SHADERS_DIR}/varying.def.sc
+        COMMENT "Compiling fs_line.sc to DX11..."
     )
     add_custom_command(
-        OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.vert.spv
-        COMMAND ${GLSLC_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.vert -o ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.vert.spv
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.vert
-        COMMENT "Compiling debug_line.vert to SPIR-V..."
+        OUTPUT ${BGFX_SHADER_OUT_DIR}/dx11/vs_rmlui.bin
+        COMMAND shaderc -f ${BGFX_SHADERS_DIR}/vs_rmlui.sc -o ${BGFX_SHADER_OUT_DIR}/dx11/vs_rmlui.bin --type vertex --platform windows -p s_5_0 -O 3 --varyingdef ${BGFX_SHADERS_DIR}/varying.def.sc -i ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
+        DEPENDS ${BGFX_SHADERS_DIR}/vs_rmlui.sc ${BGFX_SHADERS_DIR}/varying.def.sc
+        COMMENT "Compiling vs_rmlui.sc to DX11..."
     )
     add_custom_command(
-        OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.frag.spv
-        COMMAND ${GLSLC_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.frag -o ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.frag.spv
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.frag
-        COMMENT "Compiling debug_line.frag to SPIR-V..."
+        OUTPUT ${BGFX_SHADER_OUT_DIR}/dx11/fs_rmlui.bin
+        COMMAND shaderc -f ${BGFX_SHADERS_DIR}/fs_rmlui.sc -o ${BGFX_SHADER_OUT_DIR}/dx11/fs_rmlui.bin --type fragment --platform windows -p s_5_0 -O 3 --varyingdef ${BGFX_SHADERS_DIR}/varying.def.sc -i ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
+        DEPENDS ${BGFX_SHADERS_DIR}/fs_rmlui.sc ${BGFX_SHADERS_DIR}/varying.def.sc
+        COMMENT "Compiling fs_rmlui.sc to DX11..."
     )
-    add_custom_target(compile_shaders ALL
+
+    # SPIR-V (Vulkan)
+    add_custom_command(
+        OUTPUT ${BGFX_SHADER_OUT_DIR}/spirv/vs_forward.bin
+        COMMAND shaderc -f ${BGFX_SHADERS_DIR}/vs_forward.sc -o ${BGFX_SHADER_OUT_DIR}/spirv/vs_forward.bin --type vertex --platform windows -p spirv -O 3 --varyingdef ${BGFX_SHADERS_DIR}/varying.def.sc -i ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
+        DEPENDS ${BGFX_SHADERS_DIR}/vs_forward.sc ${BGFX_SHADERS_DIR}/varying.def.sc
+        COMMENT "Compiling vs_forward.sc to SPIR-V (Vulkan)..."
+    )
+    add_custom_command(
+        OUTPUT ${BGFX_SHADER_OUT_DIR}/spirv/fs_forward.bin
+        COMMAND shaderc -f ${BGFX_SHADERS_DIR}/fs_forward.sc -o ${BGFX_SHADER_OUT_DIR}/spirv/fs_forward.bin --type fragment --platform windows -p spirv -O 3 --varyingdef ${BGFX_SHADERS_DIR}/varying.def.sc -i ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
+        DEPENDS ${BGFX_SHADERS_DIR}/fs_forward.sc ${BGFX_SHADERS_DIR}/varying.def.sc
+        COMMENT "Compiling fs_forward.sc to SPIR-V (Vulkan)..."
+    )
+    add_custom_command(
+        OUTPUT ${BGFX_SHADER_OUT_DIR}/spirv/vs_line.bin
+        COMMAND shaderc -f ${BGFX_SHADERS_DIR}/vs_line.sc -o ${BGFX_SHADER_OUT_DIR}/spirv/vs_line.bin --type vertex --platform windows -p spirv -O 3 --varyingdef ${BGFX_SHADERS_DIR}/varying.def.sc -i ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
+        DEPENDS ${BGFX_SHADERS_DIR}/vs_line.sc ${BGFX_SHADERS_DIR}/varying.def.sc
+        COMMENT "Compiling vs_line.sc to SPIR-V (Vulkan)..."
+    )
+    add_custom_command(
+        OUTPUT ${BGFX_SHADER_OUT_DIR}/spirv/fs_line.bin
+        COMMAND shaderc -f ${BGFX_SHADERS_DIR}/fs_line.sc -o ${BGFX_SHADER_OUT_DIR}/spirv/fs_line.bin --type fragment --platform windows -p spirv -O 3 --varyingdef ${BGFX_SHADERS_DIR}/varying.def.sc -i ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
+        DEPENDS ${BGFX_SHADERS_DIR}/fs_line.sc ${BGFX_SHADERS_DIR}/varying.def.sc
+        COMMENT "Compiling fs_line.sc to SPIR-V (Vulkan)..."
+    )
+    add_custom_command(
+        OUTPUT ${BGFX_SHADER_OUT_DIR}/spirv/vs_rmlui.bin
+        COMMAND shaderc -f ${BGFX_SHADERS_DIR}/vs_rmlui.sc -o ${BGFX_SHADER_OUT_DIR}/spirv/vs_rmlui.bin --type vertex --platform windows -p spirv -O 3 --varyingdef ${BGFX_SHADERS_DIR}/varying.def.sc -i ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
+        DEPENDS ${BGFX_SHADERS_DIR}/vs_rmlui.sc ${BGFX_SHADERS_DIR}/varying.def.sc
+        COMMENT "Compiling vs_rmlui.sc to SPIR-V (Vulkan)..."
+    )
+    add_custom_command(
+        OUTPUT ${BGFX_SHADER_OUT_DIR}/spirv/fs_rmlui.bin
+        COMMAND shaderc -f ${BGFX_SHADERS_DIR}/fs_rmlui.sc -o ${BGFX_SHADER_OUT_DIR}/spirv/fs_rmlui.bin --type fragment --platform windows -p spirv -O 3 --varyingdef ${BGFX_SHADERS_DIR}/varying.def.sc -i ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
+        DEPENDS ${BGFX_SHADERS_DIR}/fs_rmlui.sc ${BGFX_SHADERS_DIR}/varying.def.sc
+        COMMENT "Compiling fs_rmlui.sc to SPIR-V (Vulkan)..."
+    )
+
+    add_custom_target(compile_bgfx_shaders ALL
         DEPENDS
-            ${CMAKE_CURRENT_SOURCE_DIR}/shaders/rmlui.vert.spv
-            ${CMAKE_CURRENT_SOURCE_DIR}/shaders/rmlui.frag.spv
-            ${CMAKE_CURRENT_SOURCE_DIR}/shaders/forward_opaque.vert.spv
-            ${CMAKE_CURRENT_SOURCE_DIR}/shaders/forward_opaque.frag.spv
-            ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.vert.spv
-            ${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug_line.frag.spv
+            ${BGFX_SHADER_OUT_DIR}/dx11/vs_forward.bin
+            ${BGFX_SHADER_OUT_DIR}/dx11/fs_forward.bin
+            ${BGFX_SHADER_OUT_DIR}/dx11/vs_line.bin
+            ${BGFX_SHADER_OUT_DIR}/dx11/fs_line.bin
+            ${BGFX_SHADER_OUT_DIR}/dx11/vs_rmlui.bin
+            ${BGFX_SHADER_OUT_DIR}/dx11/fs_rmlui.bin
+            ${BGFX_SHADER_OUT_DIR}/spirv/vs_forward.bin
+            ${BGFX_SHADER_OUT_DIR}/spirv/fs_forward.bin
+            ${BGFX_SHADER_OUT_DIR}/spirv/vs_line.bin
+            ${BGFX_SHADER_OUT_DIR}/spirv/fs_line.bin
+            ${BGFX_SHADER_OUT_DIR}/spirv/vs_rmlui.bin
+            ${BGFX_SHADER_OUT_DIR}/spirv/fs_rmlui.bin
     )
-    add_dependencies(client compile_shaders)
+    add_dependencies(client compile_bgfx_shaders)
 endif()
 
-# Ensure compiled shaders are copied directly next to client.exe in bin/shaders
+# Ensure shaders and assets are copied next to client.exe in bin/
 add_custom_target(copy_shaders ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders
         ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders
     COMMENT "Copying shaders to runtime output directory..."
 )
-if(TARGET compile_shaders)
-    add_dependencies(copy_shaders compile_shaders)
-endif()
 add_dependencies(client copy_shaders)
 
-# Ensure font assets are in assets/fonts
 file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/extern/RmlUi/Samples/assets/RobotoMono-Regular.ttf"
           "${CMAKE_CURRENT_SOURCE_DIR}/extern/RmlUi/Samples/assets/RobotoMono-Bold.ttf"
      DESTINATION "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts")
 
-# Ensure UI and game assets are copied directly next to client.exe in bin/assets
 add_custom_target(copy_assets ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_CURRENT_SOURCE_DIR}/assets
@@ -453,13 +525,11 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         PROPERTIES COMPILE_OPTIONS "-Wno-conversion;-Wno-sign-conversion"
     )
     set_source_files_properties(
-        src/client/renderer/VulkanContext.cpp
-        src/client/renderer/VulkanDebug.cpp
-        src/client/renderer/VulkanTextureUpload.cpp
-        src/client/renderer/RmlUiRenderInterface.cpp
+        src/client/renderer/BgfxRenderer.cpp
         src/client/ui/TelemetryHUD.cpp
         src/client/ClientConsoleOverlay.cpp
         src/client/HudOverlay.cpp
+        src/core/GltfLoader.cpp
         PROPERTIES COMPILE_OPTIONS "-Wno-conversion;-Wno-sign-conversion;-Wno-shadow;-Wno-unused-parameter;-Wno-unused-variable;-Wno-missing-field-initializers;-Wno-pedantic"
     )
 endif()
