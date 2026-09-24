@@ -129,6 +129,15 @@
             <span class="hud-value" style="color: #a78bfa;">{{ msaa }}</span>
             <span class="hud-sub">[F6]</span>
             <span class="hud-sep">|</span>
+            <span class="hud-label">Aniso:</span>
+            <span class="hud-value" style="color: #38bdf8;">{{ aniso }}</span>
+            <span class="hud-sub">[F7]</span>
+        </div>
+        <div class="hud-row">
+            <span class="hud-label">Mips:</span>
+            <span class="hud-value" style="color: #34d399;">{{ mipmaps }}</span>
+            <span class="hud-sub">[F8]</span>
+            <span class="hud-sep">|</span>
             <span class="hud-label">Mode:</span>
             <span class="hud-value" style="color: #38bdf8;">{{ window_mode }}</span>
             <span class="hud-sub">[F11/F10]</span>

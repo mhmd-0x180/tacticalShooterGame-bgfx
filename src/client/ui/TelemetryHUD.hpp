@@ -42,7 +42,7 @@ public:
     void Shutdown() noexcept;
 
     /// Updates bound data model variables and marks dirty state.
-    void Update(const PerformanceMetrics& metrics, int msaa = 4, const char* windowMode = "WINDOWED") noexcept;
+    void Update(const PerformanceMetrics& metrics, int msaa = 4, const char* windowMode = "WINDOWED", const char* aniso = "16x", bool mipmaps = true) noexcept;
 
     /// Updates navigation, player position, velocity, and fly mode status in the HUD.
     void UpdateNavigation(
@@ -72,6 +72,8 @@ private:
     Rml::String m_uiTime{"0.00"};
     Rml::String m_rtt{"0"};
     Rml::String m_msaa{"4x"};
+    Rml::String m_aniso{"16x"};
+    Rml::String m_mipmaps{"ON"};
     Rml::String m_windowMode{"WINDOWED"};
 
     // Bound DataModel Variables - Diagnostics (added)

@@ -16,6 +16,8 @@
 #endif
 
 #include <cstdio>
+#include <cstring>
+#include <algorithm>
 #include <fstream>
 #include <vector>
 #include <filesystem>
@@ -197,8 +199,8 @@ bool BgfxRenderer::Init(SDL_Window* window, int w, int h, bgfx::RendererType::En
 #endif
     init.swapChain.width   = (uint32_t)w;
     init.swapChain.height  = (uint32_t)h;
-    init.swapChain.flags   = BGFX_RESET_VSYNC | BGFX_RESET_MSAA_X4;
-    init.reset             = BGFX_RESET_VSYNC | BGFX_RESET_MSAA_X4;
+    init.swapChain.flags   = BGFX_RESET_VSYNC | BGFX_RESET_MSAA_X4 | BGFX_RESET_MAXANISOTROPY;
+    init.reset             = BGFX_RESET_VSYNC | BGFX_RESET_MSAA_X4 | BGFX_RESET_MAXANISOTROPY;
     if (!bgfx::init(init)) return false;
 
     bgfx::setViewClear(VIEW_MAIN, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x202030ff, 1.0f, 0);
@@ -233,6 +235,67 @@ bool BgfxRenderer::Init(SDL_Window* window, int w, int h, bgfx::RendererType::En
     return true;
 }
 
+// Generate box-filtered mipmap pyramid for RGBA8 textures
+static std::vector<uint8_t> GenerateMipmapsRGBA8(const uint8_t* srcRgba, int width, int height, uint8_t numMips)
+{
+    // Calculate total buffer size across all mip levels
+    size_t totalBytes = 0;
+    int currW = width;
+    int currH = height;
+    for (uint8_t i = 0; i < numMips; ++i) {
+        totalBytes += static_cast<size_t>(currW) * static_cast<size_t>(currH) * 4;
+        currW = std::max(1, currW / 2);
+        currH = std::max(1, currH / 2);
+    }
+
+    std::vector<uint8_t> mipData;
+    mipData.resize(totalBytes);
+
+    // Copy level 0 directly
+    const size_t level0Bytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
+    std::memcpy(mipData.data(), srcRgba, level0Bytes);
+
+    // Downsample subsequent levels using 2x2 box filter
+    const uint8_t* prevLevel = mipData.data();
+    uint8_t* nextLevel = mipData.data() + level0Bytes;
+    int prevW = width;
+    int prevH = height;
+
+    for (uint8_t mip = 1; mip < numMips; ++mip) {
+        const int nextW = std::max(1, prevW / 2);
+        const int nextH = std::max(1, prevH / 2);
+
+        for (int y = 0; y < nextH; ++y) {
+            const int srcY0 = y * 2;
+            const int srcY1 = std::min(srcY0 + 1, prevH - 1);
+
+            for (int x = 0; x < nextW; ++x) {
+                const int srcX0 = x * 2;
+                const int srcX1 = std::min(srcX0 + 1, prevW - 1);
+
+                const uint8_t* p00 = prevLevel + (srcY0 * prevW + srcX0) * 4;
+                const uint8_t* p10 = prevLevel + (srcY0 * prevW + srcX1) * 4;
+                const uint8_t* p01 = prevLevel + (srcY1 * prevW + srcX0) * 4;
+                const uint8_t* p11 = prevLevel + (srcY1 * prevW + srcX1) * 4;
+
+                uint8_t* dst = nextLevel + (y * nextW + x) * 4;
+                dst[0] = static_cast<uint8_t>((static_cast<uint32_t>(p00[0]) + p10[0] + p01[0] + p11[0] + 2) / 4);
+                dst[1] = static_cast<uint8_t>((static_cast<uint32_t>(p00[1]) + p10[1] + p01[1] + p11[1] + 2) / 4);
+                dst[2] = static_cast<uint8_t>((static_cast<uint32_t>(p00[2]) + p10[2] + p01[2] + p11[2] + 2) / 4);
+                dst[3] = static_cast<uint8_t>((static_cast<uint32_t>(p00[3]) + p10[3] + p01[3] + p11[3] + 2) / 4);
+            }
+        }
+
+        const size_t currLevelBytes = static_cast<size_t>(nextW) * static_cast<size_t>(nextH) * 4;
+        prevLevel = nextLevel;
+        nextLevel += currLevelBytes;
+        prevW = nextW;
+        prevH = nextH;
+    }
+
+    return mipData;
+}
+
 uint32_t BgfxRenderer::UploadModel(const core::LoadedModel& model)
 {
     GpuModel gm;
@@ -251,9 +314,25 @@ uint32_t BgfxRenderer::UploadModel(const core::LoadedModel& model)
             bgfx::copy(sm.indices.data(), (uint32_t)(sm.indices.size() * sizeof(uint32_t))), BGFX_BUFFER_INDEX32);
         if (sm.imageIndex >= 0 && (size_t)sm.imageIndex < model.images.size()) {
             const core::ImageData& img = model.images[sm.imageIndex];
-            gs.diffuse = bgfx::createTexture2D((uint16_t)img.width, (uint16_t)img.height, false, 1,
-                bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_NONE,
-                bgfx::copy(img.rgba.data(), (uint32_t)img.rgba.size()));
+
+            // Calculate total mip levels: 1 + floor(log2(max(w, h)))
+            const int maxDim = std::max(img.width, img.height);
+            uint8_t numMips = 1;
+            if (maxDim > 1) {
+                numMips = static_cast<uint8_t>(1 + static_cast<int>(std::floor(std::log2(static_cast<float>(maxDim)))));
+            }
+
+            const std::vector<uint8_t> mipChain = GenerateMipmapsRGBA8(img.rgba.data(), img.width, img.height, numMips);
+
+            gs.diffuse = bgfx::createTexture2D(
+                static_cast<uint16_t>(img.width),
+                static_cast<uint16_t>(img.height),
+                numMips > 1,
+                1,
+                bgfx::TextureFormat::RGBA8,
+                BGFX_TEXTURE_NONE,
+                bgfx::copy(mipChain.data(), static_cast<uint32_t>(mipChain.size()))
+            );
         } else {
             gs.diffuse = mWhiteTex;
         }
@@ -335,7 +414,7 @@ void BgfxRenderer::DrawModel(uint32_t handle, const float* worldMtx)
         bgfx::setTransform(worldMtx);
         bgfx::setVertexBuffer(0, sm.vb);
         bgfx::setIndexBuffer(sm.ib);
-        bgfx::setTexture(0, uSampler, sm.diffuse);
+        bgfx::setTexture(0, uSampler, sm.diffuse, GetSamplerFlags());
         bgfx::setUniform(uLightDir, light);
         bgfx::setUniform(uLightColor, color);
         bgfx::setState(sm.hasAlpha ? (state | BGFX_STATE_BLEND_ALPHA) : state);
@@ -379,7 +458,7 @@ void BgfxRenderer::DrawViewModel(uint32_t handle, const float* worldMtx, float f
         bgfx::setTransform(worldMtx);
         bgfx::setVertexBuffer(0, sm.vb);
         bgfx::setIndexBuffer(sm.ib);
-        bgfx::setTexture(0, uSampler, sm.diffuse);
+        bgfx::setTexture(0, uSampler, sm.diffuse, GetSamplerFlags());
         bgfx::setUniform(uLightDir, light);
         bgfx::setUniform(uLightColor, color);
         bgfx::setState(sm.hasAlpha ? (state | BGFX_STATE_BLEND_ALPHA) : state);
@@ -434,6 +513,26 @@ BgfxRenderer::FrameStats BgfxRenderer::GetFrameStats() const noexcept
     return out;
 }
 
+uint32_t BgfxRenderer::GetSamplerFlags() const noexcept
+{
+    uint32_t flags = BGFX_SAMPLER_NONE;
+
+    if (!mMipmapsEnabled) {
+        // Force mip level 0 sampling by disabling mip filtering / clamping to base level or point sampling without mips
+        flags |= BGFX_SAMPLER_MIP_POINT;
+        // In bgfx, if anisotropy is off and mip is point, we get Bilinear (no mip blend) or Point
+        return flags;
+    }
+
+    if (mAnisotropy == 16)      flags |= (BGFX_SAMPLER_MIN_ANISOTROPIC | BGFX_SAMPLER_MAG_ANISOTROPIC);
+    else if (mAnisotropy == 8)  flags |= BGFX_SAMPLER_MIN_ANISOTROPIC;
+    else if (mAnisotropy == 4)  flags |= BGFX_SAMPLER_MIN_ANISOTROPIC;
+    else if (mAnisotropy == 2)  flags |= BGFX_SAMPLER_MIN_ANISOTROPIC;
+
+    // Wrap mode is default (0x0 in bgfx).
+    return flags;
+}
+
 void BgfxRenderer::Resize(int w, int h)
 {
     mW = w; mH = h;
@@ -445,7 +544,9 @@ void BgfxRenderer::Resize(int w, int h)
     else if (mMsaa == 8) msaaFlag = BGFX_RESET_MSAA_X8;
     else if (mMsaa == 4) msaaFlag = BGFX_RESET_MSAA_X4;
     else if (mMsaa == 2) msaaFlag = BGFX_RESET_MSAA_X2;
-    const uint32_t resetFlags = (mVsync ? BGFX_RESET_VSYNC : 0) | msaaFlag;
+
+    const uint32_t anisoFlag = (mAnisotropy > 0) ? BGFX_RESET_MAXANISOTROPY : 0;
+    const uint32_t resetFlags = (mVsync ? BGFX_RESET_VSYNC : 0) | msaaFlag | anisoFlag;
     sc.flags  = resetFlags;
     bgfx::reset(resetFlags, &sc);
 }
@@ -464,6 +565,33 @@ void BgfxRenderer::ToggleMsaa()
     else if (mMsaa == 0) mMsaa = 2;
     else mMsaa = 4;
     Resize(mW, mH);
+}
+
+void BgfxRenderer::ToggleAnisotropy()
+{
+    // Cycle: 16x -> OFF (Trilinear) -> 2x -> 4x -> 8x -> 16x
+    if (mAnisotropy == 16)      mAnisotropy = 0;
+    else if (mAnisotropy == 0)  mAnisotropy = 2;
+    else if (mAnisotropy == 2)  mAnisotropy = 4;
+    else if (mAnisotropy == 4)  mAnisotropy = 8;
+    else                        mAnisotropy = 16;
+    Resize(mW, mH);
+}
+
+void BgfxRenderer::ToggleMipmaps()
+{
+    mMipmapsEnabled = !mMipmapsEnabled;
+}
+
+const char* BgfxRenderer::GetAnisotropyStr() const noexcept
+{
+    switch (mAnisotropy) {
+        case 16: return "16x";
+        case 8:  return "8x";
+        case 4:  return "4x";
+        case 2:  return "2x";
+        default: return "OFF (Trilinear)";
+    }
 }
 
 void BgfxRenderer::ToggleCull()

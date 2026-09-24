@@ -50,6 +50,8 @@ bool TelemetryHUD::Initialize(Rml::Context* context, const std::string& rmlPath)
     constructor.Bind("ui_time", &m_uiTime);
     constructor.Bind("rtt", &m_rtt);
     constructor.Bind("msaa", &m_msaa);
+    constructor.Bind("aniso", &m_aniso);
+    constructor.Bind("mipmaps", &m_mipmaps);
     constructor.Bind("window_mode", &m_windowMode);
 
     constructor.Bind("verdict", &m_verdict);
@@ -111,7 +113,7 @@ void TelemetryHUD::Shutdown() noexcept {
     m_context = nullptr;
 }
 
-void TelemetryHUD::Update(const PerformanceMetrics& metrics, int msaa, const char* windowMode) noexcept {
+void TelemetryHUD::Update(const PerformanceMetrics& metrics, int msaa, const char* windowMode, const char* aniso, bool mipmaps) noexcept {
     char buf[32];
 
     // Format metrics with clean numeric representation
@@ -150,6 +152,8 @@ void TelemetryHUD::Update(const PerformanceMetrics& metrics, int msaa, const cha
         m_msaa = "OFF";
     }
 
+    m_aniso = aniso ? aniso : "OFF";
+    m_mipmaps = mipmaps ? "ON" : "OFF";
     m_windowMode = windowMode ? windowMode : "WINDOWED";
 
     // ---- Bottleneck verdict + dominant CPU phase ----

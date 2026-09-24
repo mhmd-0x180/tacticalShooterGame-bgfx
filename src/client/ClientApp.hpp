@@ -66,6 +66,8 @@ private:
     void HandleResize(int newWidth, int newHeight) noexcept;
     void ToggleFpsLock() noexcept;
     void ToggleMsaa() noexcept;
+    void ToggleAnisotropy() noexcept;
+    void ToggleMipmaps() noexcept;
     void ToggleFullscreen() noexcept;
     void ToggleBorderless() noexcept;
 

@@ -50,6 +50,11 @@ public:
     void SetVsync(bool enabled);
     void ToggleMsaa();
     [[nodiscard]] int GetMsaa() const noexcept { return mMsaa; }
+    void ToggleAnisotropy();
+    [[nodiscard]] int GetAnisotropy() const noexcept { return mAnisotropy; }
+    [[nodiscard]] const char* GetAnisotropyStr() const noexcept;
+    void ToggleMipmaps();
+    [[nodiscard]] bool IsMipmapsEnabled() const noexcept { return mMipmapsEnabled; }
     void ToggleCull();
     [[nodiscard]] const char* GetCullModeStr() const noexcept;
 
@@ -124,6 +129,8 @@ private:
     int  mW = 0, mH = 0;
     bool mVsync = true;
     int  mMsaa  = 4; // 0, 2, 4, 8, 16
+    int  mAnisotropy = 16; // 0 (Trilinear), 2, 4, 8, 16
+    bool mMipmapsEnabled = true;
     int  mCullMode = 2; // 0 = None, 1 = CCW, 2 = CW (default)
     Frustum mFrustum{};
     bgfx::VertexLayout  mLayout;
@@ -133,6 +140,8 @@ private:
     bgfx::UniformHandle uLightDir     = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle uLightColor   = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle mWhiteTex     = BGFX_INVALID_HANDLE;
+
+    [[nodiscard]] uint32_t GetSamplerFlags() const noexcept;
 
     std::vector<GpuModel>   mModels;
     std::vector<DebugLine>  mLines;

@@ -425,6 +425,10 @@ void ClientApp::ProcessInput(float dt) noexcept {
                 TeleportToMapCenter();
             } else if (ev.key.key == SDLK_F6) {
                 ToggleMsaa();
+            } else if (ev.key.key == SDLK_F7) {
+                ToggleAnisotropy();
+            } else if (ev.key.key == SDLK_F8) {
+                ToggleMipmaps();
             } else if (ev.key.key == SDLK_F11 || ((ev.key.mod & SDL_KMOD_ALT) && (ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER))) {
                 ToggleFullscreen();
             } else if (ev.key.key == SDLK_F10) {
@@ -819,7 +823,7 @@ void ClientApp::ToggleFpsLock() noexcept {
     }
     m_bgfxRenderer.SetVsync(m_fpsLimit > 0);
     m_telemetryCollector.SetFpsLimit(m_fpsLimit);
-    m_telemetryHUD.Update(m_telemetryCollector.GetMetrics(), m_bgfxRenderer.GetMsaa(), GetWindowModeStr());
+    m_telemetryHUD.Update(m_telemetryCollector.GetMetrics(), m_bgfxRenderer.GetMsaa(), GetWindowModeStr(), m_bgfxRenderer.GetAnisotropyStr(), m_bgfxRenderer.IsMipmapsEnabled());
 
     std::cout << "[ClientApp] FPS Limit: "
               << (m_fpsLimit > 0 ? (std::to_string(m_fpsLimit) + " FPS (VSync ON)") : "UNLIMITED (VSync OFF)")
@@ -841,7 +845,20 @@ void ClientApp::SetFreeCam(bool enabled) noexcept {
 void ClientApp::ToggleMsaa() noexcept {
     m_bgfxRenderer.ToggleMsaa();
     const int msaa = m_bgfxRenderer.GetMsaa();
+    m_telemetryHUD.Update(m_telemetryCollector.GetMetrics(), m_bgfxRenderer.GetMsaa(), GetWindowModeStr(), m_bgfxRenderer.GetAnisotropyStr(), m_bgfxRenderer.IsMipmapsEnabled());
     std::cout << "[ClientApp] MSAA (F6): " << (msaa > 0 ? (std::to_string(msaa) + "x") : "OFF") << std::endl;
+}
+
+void ClientApp::ToggleAnisotropy() noexcept {
+    m_bgfxRenderer.ToggleAnisotropy();
+    m_telemetryHUD.Update(m_telemetryCollector.GetMetrics(), m_bgfxRenderer.GetMsaa(), GetWindowModeStr(), m_bgfxRenderer.GetAnisotropyStr(), m_bgfxRenderer.IsMipmapsEnabled());
+    std::cout << "[ClientApp] Anisotropic Filtering (F7): " << m_bgfxRenderer.GetAnisotropyStr() << std::endl;
+}
+
+void ClientApp::ToggleMipmaps() noexcept {
+    m_bgfxRenderer.ToggleMipmaps();
+    m_telemetryHUD.Update(m_telemetryCollector.GetMetrics(), m_bgfxRenderer.GetMsaa(), GetWindowModeStr(), m_bgfxRenderer.GetAnisotropyStr(), m_bgfxRenderer.IsMipmapsEnabled());
+    std::cout << "[ClientApp] Mipmaps (F8): " << (m_bgfxRenderer.IsMipmapsEnabled() ? "ON" : "OFF") << std::endl;
 }
 
 void ClientApp::ToggleFullscreen() noexcept {
@@ -963,7 +980,7 @@ void ClientApp::Run() noexcept {
             }
             if (showTelemetry && m_hudUpdateTimer >= HUD_UPDATE_INTERVAL) {
                 m_hudUpdateTimer = 0.0f;
-                m_telemetryHUD.Update(m_telemetryCollector.GetMetrics(), m_bgfxRenderer.GetMsaa(), GetWindowModeStr());
+                m_telemetryHUD.Update(m_telemetryCollector.GetMetrics(), m_bgfxRenderer.GetMsaa(), GetWindowModeStr(), m_bgfxRenderer.GetAnisotropyStr(), m_bgfxRenderer.IsMipmapsEnabled());
                 m_telemetryHUD.UpdateNavigation(
                     m_currentState.position.x, m_currentState.position.y, m_currentState.position.z,
                     m_currentState.velocity.x, m_currentState.velocity.y, m_currentState.velocity.z,
