@@ -77,6 +77,36 @@
                 <input type="checkbox" id="cvar-bulletimpact" data-checked="debug.drawBulletImpact" data-event-change="sync_debug" />
             </div>
         </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Authoritative Server Ghost [cl_shownetghost]</div>
+                <div class="row-desc">Renders cyan wireframe capsule &amp; magenta delta line for server player position</div>
+            </div>
+            <div class="row-control">
+                <input type="checkbox" id="cvar-shownetghost" data-checked="debug.showNetGhost" data-event-change="sync_debug" />
+            </div>
+        </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">HUD Network Timeline [cl_shownettimeline]</div>
+                <div class="row-desc">Displays a real-time horizontal HUD event bar (. Ack, &gt; Sent, ! Misprediction)</div>
+            </div>
+            <div class="row-control">
+                <input type="checkbox" id="cvar-shownettimeline" data-checked="debug.showNetTimeline" data-event-change="sync_debug" />
+            </div>
+        </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Dump Desync State Diffs [net_dumptick]</div>
+                <div class="row-desc">Prints hex-level ASCII field diff table in console upon any state mismatch</div>
+            </div>
+            <div class="row-control">
+                <input type="checkbox" id="cvar-dumptick" data-checked="debug.dumpTick" data-event-change="sync_debug" />
+            </div>
+        </div>
     </div>
 
     <!-- Network Simulation Emulators -->
@@ -89,7 +119,7 @@
                 <div class="row-desc">Delays incoming and outgoing GNS network UDP packets by specified latency</div>
             </div>
             <div class="row-control">
-                <input type="range" min="0" max="300" step="5" data-value="debug.fakePing" data-event-change="sync_debug" />
+                <input type="range" min="0" max="1000" step="10" data-value="debug.fakePing" data-event-change="sync_debug" />
                 <span class="control-val">{{ debug.fakePing }} ms</span>
             </div>
         </div>

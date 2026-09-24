@@ -1,5 +1,6 @@
 #include "PredictionEngine.hpp"
 #include "core/StateVerification.hpp"
+#include "core/ConsoleVariables.hpp"
 #include <iostream>
 
 namespace client {
@@ -17,6 +18,7 @@ namespace {
 
 void PredictionEngine::Initialize(const simulation::PlayerStateHot& initialState) noexcept {
     m_predictedState         = initialState;
+    m_prevAuthoritativeState = initialState;
     m_lastAuthoritativeState = initialState;
     m_latestSequence         = 0;
     m_lastAckSequence        = 0;
@@ -60,6 +62,7 @@ void PredictionEngine::OnServerSnapshotReceived(
     uint32_t ackSequence,
     uint64_t serverStateHash
 ) noexcept {
+    m_prevAuthoritativeState = m_lastAuthoritativeState;
     m_lastAuthoritativeState = authoritativeState;
 
     if (!m_initialized) {
@@ -90,9 +93,9 @@ void PredictionEngine::OnServerSnapshotReceived(
     m_lastAckSequence = ackSequence;
 
     // -------------------------------------------------------------------------
-    // Verification Hook: Compare predicted state hash against server authoritative hash
+    // Verification Hook: Compare predicted state hash against server authoritative hash (only when net_dumptick is enabled)
     // -------------------------------------------------------------------------
-    if (serverStateHash != 0) {
+    if (serverStateHash != 0 && core::net_dumptick.GetBool()) {
         core::VerifyState(
             ackSequence,
             serverStateHash,

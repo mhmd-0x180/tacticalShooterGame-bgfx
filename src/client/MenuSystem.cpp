@@ -177,6 +177,9 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
     if (auto debugHandle = constructor.RegisterStruct<DebugTabModel>()) {
         debugHandle.RegisterMember("drawHitboxes", &DebugTabModel::drawHitboxes);
         debugHandle.RegisterMember("showTelemetry", &DebugTabModel::showTelemetry);
+        debugHandle.RegisterMember("showNetGhost", &DebugTabModel::showNetGhost);
+        debugHandle.RegisterMember("showNetTimeline", &DebugTabModel::showNetTimeline);
+        debugHandle.RegisterMember("dumpTick", &DebugTabModel::dumpTick);
         debugHandle.RegisterMember("showCollision", &DebugTabModel::showCollision);
         debugHandle.RegisterMember("drawBulletTracer", &DebugTabModel::drawBulletTracer);
         debugHandle.RegisterMember("drawBulletImpact", &DebugTabModel::drawBulletImpact);
@@ -438,15 +441,7 @@ bool MenuSystem::ProcessEvent(const SDL_Event& event) noexcept {
 // ─────────────────────────────────────────────────────────────────────────────
 
 void MenuSystem::Update() noexcept {
-    // Conditional on menu being open: zero CPU overhead while closed
-    if (!m_open) {
-        return;
-    }
-
-    // Only synchronize Debug tab when it is the active tab
-    if (m_currentTab == "debug") {
-        SyncDebugModelFromCVars();
-    }
+    // Menu is reactive to user input and tab changes. No per-frame model overwrite needed.
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -481,6 +476,9 @@ void MenuSystem::Update() noexcept {
 void MenuSystem::SyncDebugModelFromCVars() noexcept {
     auto* cvarHitboxes = core::FindCVar("cl_drawhitboxes");
     auto* cvarTelem    = core::FindCVar("cl_showtelemetry");
+    auto* cvarNetGhost = core::FindCVar("cl_shownetghost");
+    auto* cvarTimeline = core::FindCVar("cl_shownettimeline");
+    auto* cvarDumpTick = core::FindCVar("net_dumptick");
     auto* cvarCol      = core::FindCVar("r_showCollision");
     auto* cvarTracer   = core::FindCVar("r_drawbullettracer");
     auto* cvarImpact   = core::FindCVar("r_drawbulletimpact");
@@ -490,6 +488,9 @@ void MenuSystem::SyncDebugModelFromCVars() noexcept {
 
     const bool hb = cvarHitboxes ? cvarHitboxes->GetBool() : false;
     const bool tm = cvarTelem    ? cvarTelem->GetBool()    : true;
+    const bool ng = cvarNetGhost ? cvarNetGhost->GetBool() : false;
+    const bool tl = cvarTimeline ? cvarTimeline->GetBool() : false;
+    const bool dt = cvarDumpTick ? cvarDumpTick->GetBool() : false;
     const bool sc = cvarCol      ? cvarCol->GetBool()      : false;
     const bool bt = cvarTracer   ? cvarTracer->GetBool()   : true;
     const bool bi = cvarImpact   ? cvarImpact->GetBool()   : true;
@@ -504,6 +505,18 @@ void MenuSystem::SyncDebugModelFromCVars() noexcept {
     }
     if (m_debugModel.showTelemetry != tm) {
         m_debugModel.showTelemetry = tm;
+        changed = true;
+    }
+    if (m_debugModel.showNetGhost != ng) {
+        m_debugModel.showNetGhost = ng;
+        changed = true;
+    }
+    if (m_debugModel.showNetTimeline != tl) {
+        m_debugModel.showNetTimeline = tl;
+        changed = true;
+    }
+    if (m_debugModel.dumpTick != dt) {
+        m_debugModel.dumpTick = dt;
         changed = true;
     }
     if (m_debugModel.showCollision != sc) {
@@ -539,48 +552,81 @@ void MenuSystem::SyncDebugModelFromCVars() noexcept {
 void MenuSystem::SyncDebugModelToCVars() noexcept {
     // 1. Sync sv_cheats first so cheat-protected CVars can be updated smoothly
     if (auto* cvar = core::FindCVar("sv_cheats")) {
-        if (!cvar->SetBool(m_debugModel.svCheats)) {
-            cvar->SetBool(m_debugModel.svCheats, true);
+        if (cvar->GetBool() != m_debugModel.svCheats) {
+            if (!cvar->SetBool(m_debugModel.svCheats)) {
+                cvar->SetBool(m_debugModel.svCheats, true);
+            }
         }
     }
     if (auto* cvar = core::FindCVar("cl_drawhitboxes")) {
-        if (!cvar->SetBool(m_debugModel.drawHitboxes)) {
-            cvar->SetBool(m_debugModel.drawHitboxes, true);
+        if (cvar->GetBool() != m_debugModel.drawHitboxes) {
+            if (!cvar->SetBool(m_debugModel.drawHitboxes)) {
+                cvar->SetBool(m_debugModel.drawHitboxes, true);
+            }
         }
     }
     if (auto* cvar = core::FindCVar("cl_showtelemetry")) {
-        if (!cvar->SetBool(m_debugModel.showTelemetry)) {
-            cvar->SetBool(m_debugModel.showTelemetry, true);
+        if (cvar->GetBool() != m_debugModel.showTelemetry) {
+            if (!cvar->SetBool(m_debugModel.showTelemetry)) {
+                cvar->SetBool(m_debugModel.showTelemetry, true);
+            }
+        }
+    }
+    if (auto* cvar = core::FindCVar("cl_shownetghost")) {
+        if (cvar->GetBool() != m_debugModel.showNetGhost) {
+            if (!cvar->SetBool(m_debugModel.showNetGhost)) {
+                cvar->SetBool(m_debugModel.showNetGhost, true);
+            }
+        }
+    }
+    if (auto* cvar = core::FindCVar("cl_shownettimeline")) {
+        if (cvar->GetBool() != m_debugModel.showNetTimeline) {
+            if (!cvar->SetBool(m_debugModel.showNetTimeline)) {
+                cvar->SetBool(m_debugModel.showNetTimeline, true);
+            }
+        }
+    }
+    if (auto* cvar = core::FindCVar("net_dumptick")) {
+        if (cvar->GetBool() != m_debugModel.dumpTick) {
+            if (!cvar->SetBool(m_debugModel.dumpTick)) {
+                cvar->SetBool(m_debugModel.dumpTick, true);
+            }
         }
     }
     if (auto* cvar = core::FindCVar("r_showCollision")) {
-        if (!cvar->SetBool(m_debugModel.showCollision)) {
-            cvar->SetBool(m_debugModel.showCollision, true);
+        if (cvar->GetBool() != m_debugModel.showCollision) {
+            if (!cvar->SetBool(m_debugModel.showCollision)) {
+                cvar->SetBool(m_debugModel.showCollision, true);
+            }
         }
     }
     if (auto* cvar = core::FindCVar("r_drawbullettracer")) {
-        if (!cvar->SetBool(m_debugModel.drawBulletTracer)) {
-            cvar->SetBool(m_debugModel.drawBulletTracer, true);
+        if (cvar->GetBool() != m_debugModel.drawBulletTracer) {
+            if (!cvar->SetBool(m_debugModel.drawBulletTracer)) {
+                cvar->SetBool(m_debugModel.drawBulletTracer, true);
+            }
         }
     }
     if (auto* cvar = core::FindCVar("r_drawbulletimpact")) {
-        if (!cvar->SetBool(m_debugModel.drawBulletImpact)) {
-            cvar->SetBool(m_debugModel.drawBulletImpact, true);
+        if (cvar->GetBool() != m_debugModel.drawBulletImpact) {
+            if (!cvar->SetBool(m_debugModel.drawBulletImpact)) {
+                cvar->SetBool(m_debugModel.drawBulletImpact, true);
+            }
         }
     }
     if (auto* cvar = core::FindCVar("net_fakeping")) {
-        if (!cvar->SetFloat(m_debugModel.fakePing)) {
-            cvar->SetFloat(m_debugModel.fakePing, true);
+        if (std::abs(cvar->GetFloat() - m_debugModel.fakePing) > 0.001f) {
+            if (!cvar->SetFloat(m_debugModel.fakePing)) {
+                cvar->SetFloat(m_debugModel.fakePing, true);
+            }
         }
     }
     if (auto* cvar = core::FindCVar("net_fakeloss")) {
-        if (!cvar->SetFloat(m_debugModel.fakeLoss)) {
-            cvar->SetFloat(m_debugModel.fakeLoss, true);
+        if (std::abs(cvar->GetFloat() - m_debugModel.fakeLoss) > 0.001f) {
+            if (!cvar->SetFloat(m_debugModel.fakeLoss)) {
+                cvar->SetFloat(m_debugModel.fakeLoss, true);
+            }
         }
-    }
-
-    if (m_dataModelHandle) {
-        m_dataModelHandle.DirtyVariable("debug");
     }
 }
 

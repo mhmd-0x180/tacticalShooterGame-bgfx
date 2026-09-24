@@ -26,6 +26,7 @@
 #endif
 
 #include "core/CrashHandler.hpp"
+#include "core/ConsoleVariables.hpp"
 #include "core/GltfLoader.hpp"
 #include "core/StateVerification.hpp"
 #include "core/BitStream.hpp"
@@ -58,6 +59,7 @@ struct ClientSession {
     bool                                                     active{false};
     uint32_t                                                 lastReceivedSeq{0};
     uint32_t                                                 lastSimulatedSeq{0};
+    simulation::UserCommand                                  lastExecutedCmd{};
     simulation::PlayerStateHot                               state{};
     core::RingBuffer<simulation::UserCommand, CMD_BUFFER_SZ> commandQueue{};
 };
@@ -248,6 +250,8 @@ void PollIncomingPackets() {
 
     g_netSockets->RunCallbacks();
 
+
+
     constexpr int MAX_MSGS = 64;
     ISteamNetworkingMessage* messages[MAX_MSGS];
 
@@ -276,8 +280,8 @@ void PollIncomingPackets() {
                     simulation::UserCommand cmd{};
                     cmd.sequenceNumber = reader.ReadBits(32);
                     cmd.clientTick     = reader.ReadBits(32);
-                    cmd.pitch          = static_cast<int16_t>(reader.ReadBits(16));
-                    cmd.yaw            = static_cast<int16_t>(reader.ReadBits(16));
+                    cmd.pitch          = std::bit_cast<float>(reader.ReadBits(32));
+                    cmd.yaw            = std::bit_cast<float>(reader.ReadBits(32));
                     cmd.buttons        = static_cast<uint8_t>(reader.ReadBits(8));
                     cmd.moveForward    = static_cast<int8_t>(reader.ReadBits(8));
                     cmd.moveRight      = static_cast<int8_t>(reader.ReadBits(8));
@@ -341,19 +345,23 @@ void ExecuteTick(uint32_t currentTick) {
         ClientSession& client = g_clients[i];
         if (!client.active) continue;
 
-        // 1. Drain and simulate all pending unacknowledged client commands
-        while (!client.commandQueue.Empty()) {
-            const simulation::UserCommand cmd = client.commandQueue.Oldest();
-            client.commandQueue.Pop();
+        // 1. Deterministic Input Pacing: process 1 command per 128Hz tick
+        // (Allows up to 2 commands during backlog recovery to absorb packet jitter without warping)
+        if (!client.commandQueue.Empty()) {
+            const size_t maxSteps = (client.commandQueue.Size() > 4) ? 2 : 1;
+            for (size_t step = 0; step < maxSteps && !client.commandQueue.Empty(); ++step) {
+                const simulation::UserCommand cmd = client.commandQueue.Oldest();
+                client.commandQueue.Pop();
 
-            // Run deterministic kinematic mover with Jolt swept capsule collision & step-ups
-            client.state = simulation::StepPlayer(
-                client.state,
-                cmd,
-                g_collisionWorld,
-                simulation::TICK_DELTA
-            );
-            client.lastSimulatedSeq = cmd.sequenceNumber;
+                client.state = simulation::StepPlayer(
+                    client.state,
+                    cmd,
+                    g_collisionWorld,
+                    simulation::TICK_DELTA
+                );
+                client.lastSimulatedSeq = cmd.sequenceNumber;
+                client.lastExecutedCmd = cmd;
+            }
         }
 
         // 2. Build authoritative snapshot payload

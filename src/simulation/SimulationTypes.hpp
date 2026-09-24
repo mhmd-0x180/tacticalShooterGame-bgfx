@@ -107,18 +107,18 @@ namespace PlayerFlags {
 }
 
 // -----------------------------------------------------------------------------
-// UserCommand: Ultra-compact (16-byte) per-tick input command
+// UserCommand: Ultra-compact (20-byte) per-tick input command
 // -----------------------------------------------------------------------------
 #pragma pack(push, 1)
 struct UserCommand {
     uint32_t sequenceNumber{0};
     uint32_t clientTick{0};
-    int16_t  pitch{0};       // Encoded view angle pitch (-180 to 180 mapped to int16)
-    int16_t  yaw{0};         // Encoded view angle yaw (-180 to 180 mapped to int16)
+    float    pitch{0.0f};    // Raw view angle pitch in degrees (bit-exact IEEE 754 float)
+    float    yaw{0.0f};      // Raw view angle yaw in degrees (bit-exact IEEE 754 float)
     uint8_t  buttons{0};     // Button bitmask (ButtonFlags)
     int8_t   moveForward{0}; // Forward/backward (-127 to +127)
     int8_t   moveRight{0};   // Strafe left/right (-127 to +127)
-    uint8_t  _padding{0};    // Aligns to 16 bytes
+    uint8_t  _padding{0};    // Padding
 };
 #pragma pack(pop)
 
@@ -174,7 +174,7 @@ static_assert(std::is_standard_layout_v<HitboxSet> && std::is_trivially_copyable
 // -----------------------------------------------------------------------------
 // Static Asserts Enforcing Cache-Line Sizing, Standard Layout, and Trivially Copyable
 // -----------------------------------------------------------------------------
-static_assert(sizeof(UserCommand) == 16, "UserCommand must be exactly 16 bytes for bit-packing!");
+static_assert(sizeof(UserCommand) == 20, "UserCommand must be exactly 20 bytes for bit-packing!");
 static_assert(std::is_standard_layout_v<UserCommand>, "UserCommand must be standard layout!");
 static_assert(std::is_trivially_copyable_v<UserCommand>, "UserCommand must be trivially copyable!");
 

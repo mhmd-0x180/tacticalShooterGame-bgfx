@@ -266,7 +266,15 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
         core::LoadedModel charModel;
         if (core::LoadGlb(charPath, charModel)) {
             m_characterModelHandle = m_bgfxRenderer.UploadModel(charModel);
-            LOG_INFO(core::LogCategory::Resource, "ClientApp: Loaded character model '{}'", charPath);
+            const float rawHeight = charModel.boundsMax[2] - charModel.boundsMin[2];
+            // If the model is exported in centimeters (e.g. ~180 units) or generic units, auto-fit to 1.80m
+            if (rawHeight > 0.01f) {
+                m_characterScale = simulation::KinematicConfig::STAND_HEIGHT / rawHeight;
+            } else {
+                m_characterScale = 1.0f;
+            }
+            LOG_INFO(core::LogCategory::Resource, "ClientApp: Loaded character model '{}' (raw height: {:.2f}m, scale: {:.4f})",
+                     charPath, rawHeight, m_characterScale);
         }
     }
 
@@ -475,11 +483,10 @@ void ClientApp::UpdateSimulation(float frameTime) noexcept {
         }
         m_latchedButtons = 0;
 
-        constexpr float DEG2INT16 = 32767.0f / 180.0f;
         m_currentCmd.sequenceNumber = ++m_cmdSequence;
         m_currentCmd.clientTick     = m_clientTick;
-        m_currentCmd.pitch          = static_cast<int16_t>(std::round(m_cameraPitch * DEG2INT16));
-        m_currentCmd.yaw            = static_cast<int16_t>(std::round(m_cameraYaw   * DEG2INT16));
+        m_currentCmd.pitch          = m_cameraPitch;
+        m_currentCmd.yaw            = m_cameraYaw;
         m_currentCmd.buttons        = buttons;
         m_currentCmd.moveForward    = static_cast<int8_t>(std::clamp(moveFwd, -127.0f, 127.0f));
         m_currentCmd.moveRight      = static_cast<int8_t>(std::clamp(moveRight, -127.0f, 127.0f));
@@ -716,16 +723,62 @@ void ClientApp::Render(float renderAlpha) noexcept {
             const float charYawRad = (state.viewAngles.y + 90.0f) * DEG2RAD;
             const float cosY = std::cos(charYawRad);
             const float sinY = std::sin(charYawRad);
-            const float feetZ = state.position.z - simulation::KinematicConfig::STAND_HALF_H;
+            const float halfHeight = (state.flags & simulation::PlayerFlags::DUCKING)
+                ? simulation::KinematicConfig::CROUCH_HALF_H
+                : simulation::KinematicConfig::STAND_HALF_H;
+            const float feetZ = state.position.z - halfHeight;
+            const float s = m_characterScale;
 
             const float charWorld[16] = {
-                cosY,  sinY, 0.0f, 0.0f,
-                -sinY, cosY, 0.0f, 0.0f,
-                0.0f,  0.0f, 1.0f, 0.0f,
+                cosY * s,  sinY * s, 0.0f, 0.0f,
+                -sinY * s, cosY * s, 0.0f, 0.0f,
+                0.0f,      0.0f,     s,    0.0f,
                 state.position.x, state.position.y, feetZ, 1.0f
             };
             m_bgfxRenderer.DrawModel(m_characterModelHandle, charWorld);
         });
+
+        // 6b. Feature 1: Authoritative Server Ghost Visualization (cl_shownetghost 1)
+        if (core::cl_shownetghost.GetBool() && m_networkClient.IsConnected()) {
+            const auto& lastServerState = m_networkClient.GetAuthoritativeState();
+            const simulation::Vec3 ghostPos = m_networkClient.GetInterpolatedAuthoritativePos(renderAlpha);
+            const float radius = simulation::KinematicConfig::STAND_RADIUS;
+            const float halfHeight = (lastServerState.flags & simulation::PlayerFlags::DUCKING)
+                ? simulation::KinematicConfig::CROUCH_HALF_H
+                : simulation::KinematicConfig::STAND_HALF_H;
+
+            // Draw cyan cylinder/capsule wireframe of server authoritative position
+            constexpr int SEGMENTS = 16;
+            constexpr float PI_2 = 6.28318530718f;
+            for (int s = 0; s < SEGMENTS; ++s) {
+                const float a0 = (static_cast<float>(s) / static_cast<float>(SEGMENTS)) * PI_2;
+                const float a1 = (static_cast<float>(s + 1) / static_cast<float>(SEGMENTS)) * PI_2;
+                const float x0 = std::cos(a0) * radius;
+                const float y0 = std::sin(a0) * radius;
+                const float x1 = std::cos(a1) * radius;
+                const float y1 = std::sin(a1) * radius;
+
+                const float botZ = ghostPos.z - halfHeight;
+                const float topZ = ghostPos.z + halfHeight;
+                const uint32_t ghostColor = 0xffffff00; // Bright Cyan (R=0x00, G=0xFF, B=0xFF, A=0xFF in Uint8 format)
+
+                m_bgfxRenderer.PushLine(renderer::Vec3{ghostPos.x + x0, ghostPos.y + y0, botZ},
+                                        renderer::Vec3{ghostPos.x + x1, ghostPos.y + y1, botZ}, ghostColor);
+                m_bgfxRenderer.PushLine(renderer::Vec3{ghostPos.x + x0, ghostPos.y + y0, topZ},
+                                        renderer::Vec3{ghostPos.x + x1, ghostPos.y + y1, topZ}, ghostColor);
+                if (s % 4 == 0) {
+                    m_bgfxRenderer.PushLine(renderer::Vec3{ghostPos.x + x0, ghostPos.y + y0, botZ},
+                                            renderer::Vec3{ghostPos.x + x0, ghostPos.y + y0, topZ}, ghostColor);
+                }
+            }
+
+            // Draw connecting error line from Local Render Position to Interpolated Server Ghost Center
+            m_bgfxRenderer.PushLine(
+                renderer::Vec3{renderPos.x, renderPos.y, renderPos.z},
+                renderer::Vec3{ghostPos.x, ghostPos.y, ghostPos.z},
+                0xffff00ff // Bright Magenta delta line (R=0xFF, G=0x00, B=0xFF, A=0xFF)
+            );
+        }
     }
 
     // 7. Draw First-Person Weapon (ViewModel)
@@ -980,7 +1033,38 @@ void ClientApp::Run() noexcept {
             }
             if (showTelemetry && m_hudUpdateTimer >= HUD_UPDATE_INTERVAL) {
                 m_hudUpdateTimer = 0.0f;
-                m_telemetryHUD.Update(m_telemetryCollector.GetMetrics(), m_bgfxRenderer.GetMsaa(), GetWindowModeStr(), m_bgfxRenderer.GetAnisotropyStr(), m_bgfxRenderer.IsMipmapsEnabled());
+
+                // Build timeline horizontal visualization if cl_shownettimeline is active
+                char timelineBuf[128] = "";
+                if (core::cl_shownettimeline.GetBool()) {
+                    const auto& events = m_networkClient.GetTimelineEvents();
+                    char* ptr = timelineBuf;
+                    size_t rem = sizeof(timelineBuf);
+                    int written = std::snprintf(ptr, rem, "Timeline: [");
+                    if (written > 0) { ptr += written; rem -= static_cast<size_t>(written); }
+
+                    // Display last 20 events: . (Ack), ! (Mispredict), > (Sent)
+                    const size_t count = events.Size();
+                    const size_t start = (count > 20) ? (count - 20) : 0;
+                    for (size_t idx = start; idx < count && rem > 4; ++idx) {
+                        const auto& ev = events[idx];
+                        char symbol = '.';
+                        if (ev.type == client::NetworkClient::TimelineType::Misprediction) symbol = '!';
+                        else if (ev.type == client::NetworkClient::TimelineType::SentCmd) symbol = '>';
+                        *ptr++ = symbol;
+                        --rem;
+                    }
+                    std::snprintf(ptr, rem, "]");
+                }
+
+                m_telemetryHUD.Update(
+                    m_telemetryCollector.GetMetrics(),
+                    m_bgfxRenderer.GetMsaa(),
+                    GetWindowModeStr(),
+                    m_bgfxRenderer.GetAnisotropyStr(),
+                    m_bgfxRenderer.IsMipmapsEnabled(),
+                    timelineBuf
+                );
                 m_telemetryHUD.UpdateNavigation(
                     m_currentState.position.x, m_currentState.position.y, m_currentState.position.z,
                     m_currentState.velocity.x, m_currentState.velocity.y, m_currentState.velocity.z,

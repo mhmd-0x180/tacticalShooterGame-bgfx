@@ -268,6 +268,9 @@ namespace ConsoleVariables {
 // -----------------------------------------------------------------------------
 DECLARE_CVAR(cl_drawhitboxes);
 DECLARE_CVAR(cl_showtelemetry);
+DECLARE_CVAR(cl_shownetghost);
+DECLARE_CVAR(cl_shownettimeline);
+DECLARE_CVAR(net_dumptick);
 DECLARE_CVAR(net_fakeping);
 DECLARE_CVAR(net_fakeloss);
 DECLARE_CVAR(r_showCollision);

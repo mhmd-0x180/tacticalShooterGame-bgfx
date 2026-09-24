@@ -66,6 +66,15 @@ public:
         return m_lastAuthoritativeState;
     }
 
+    [[nodiscard]] const simulation::PlayerStateHot& GetPreviousAuthoritativeState() const noexcept {
+        return m_prevAuthoritativeState;
+    }
+
+    [[nodiscard]] simulation::Vec3 GetInterpolatedAuthoritativePos(float alpha) const noexcept {
+        return m_prevAuthoritativeState.position +
+            (m_lastAuthoritativeState.position - m_prevAuthoritativeState.position) * alpha;
+    }
+
     [[nodiscard]] uint32_t GetLatestSequence() const noexcept { return m_latestSequence; }
     [[nodiscard]] uint32_t GetLastAckSequence() const noexcept { return m_lastAckSequence; }
     [[nodiscard]] uint32_t GetMispredictionCount() const noexcept { return m_mispredictionCount; }
@@ -73,6 +82,7 @@ public:
 private:
     core::RingBuffer<PredictionEntry, HISTORY_CAPACITY> m_history{};
     simulation::PlayerStateHot                          m_predictedState{};
+    simulation::PlayerStateHot                          m_prevAuthoritativeState{};
     simulation::PlayerStateHot                          m_lastAuthoritativeState{};
     const simulation::CollisionWorld*                   m_world{nullptr};
 

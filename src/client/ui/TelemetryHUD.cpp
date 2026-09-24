@@ -67,6 +67,7 @@ bool TelemetryHUD::Initialize(Rml::Context* context, const std::string& rmlPath)
     constructor.Bind("net_loss", &m_netLoss);
     constructor.Bind("net_bandwidth", &m_netBandwidth);
     constructor.Bind("net_rollback", &m_netRollback);
+    constructor.Bind("net_timeline", &m_netTimeline);
 
     // Navigation & Position Bindings
     constructor.Bind("nav_mode", &m_navMode);
@@ -113,7 +114,7 @@ void TelemetryHUD::Shutdown() noexcept {
     m_context = nullptr;
 }
 
-void TelemetryHUD::Update(const PerformanceMetrics& metrics, int msaa, const char* windowMode, const char* aniso, bool mipmaps) noexcept {
+void TelemetryHUD::Update(const PerformanceMetrics& metrics, int msaa, const char* windowMode, const char* aniso, bool mipmaps, const char* timeline) noexcept {
     char buf[32];
 
     // Format metrics with clean numeric representation
@@ -155,6 +156,7 @@ void TelemetryHUD::Update(const PerformanceMetrics& metrics, int msaa, const cha
     m_aniso = aniso ? aniso : "OFF";
     m_mipmaps = mipmaps ? "ON" : "OFF";
     m_windowMode = windowMode ? windowMode : "WINDOWED";
+    m_netTimeline = (timeline && timeline[0] != '\0') ? timeline : "";
 
     // ---- Bottleneck verdict + dominant CPU phase ----
     const auto& f = metrics.frame;
@@ -282,6 +284,8 @@ void TelemetryHUD::Update(const PerformanceMetrics& metrics, int msaa, const cha
         m_netBandwidth = "";
         m_netRollback = "";
     }
+
+    m_netTimeline = timeline ? timeline : "";
 
     // Notify RmlUi data model of dirty state
     if (m_dataModelHandle) {

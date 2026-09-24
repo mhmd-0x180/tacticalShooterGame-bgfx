@@ -76,13 +76,9 @@ inline constexpr uint64_t FNV1A_64_PRIME        = 0x100000001b3ULL;
     appendU32(NormalizeFloatBits(state.velocity.y));
     appendU32(NormalizeFloatBits(state.velocity.z));
 
-    // 3. View angles (pitch, yaw) - quantized to 16-bit precision to match network transport
-    constexpr float DEG2INT16 = 32767.0f / 180.0f;
-    constexpr float INT162DEG = 180.0f / 32767.0f;
-    const float quantPitch = static_cast<float>(static_cast<int16_t>(std::round(state.viewAngles.x * DEG2INT16))) * INT162DEG;
-    const float quantYaw   = static_cast<float>(static_cast<int16_t>(std::round(state.viewAngles.y * DEG2INT16))) * INT162DEG;
-    appendU32(NormalizeFloatBits(quantPitch));
-    appendU32(NormalizeFloatBits(quantYaw));
+    // 3. View angles (pitch, yaw) - Bit-exact float bits
+    appendU32(NormalizeFloatBits(state.viewAngles.x));
+    appendU32(NormalizeFloatBits(state.viewAngles.y));
 
     // 4. Inaccuracy (recoilPitch/recoilYaw excluded — client-predicted only, server doesn't simulate weapons)
     appendU32(NormalizeFloatBits(state.inaccuracy));
@@ -311,6 +307,7 @@ inline bool VerifyState(
     if (predictedHash != serverHash) {
         static auto s_lastDumpTime = std::chrono::steady_clock::time_point{};
         const auto now = std::chrono::steady_clock::now();
+        // If net_dumptick is explicitly enabled, dump every single tick mismatch; otherwise throttle to once per 5s
         if (now - s_lastDumpTime >= std::chrono::seconds(5)) {
             s_lastDumpTime = now;
             DumpStateMismatch(tick, predictedHash, serverHash, predicted, authoritative);

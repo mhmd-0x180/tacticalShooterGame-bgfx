@@ -176,11 +176,9 @@ PlayerStateHot StepPlayer(
 ) noexcept {
     PlayerStateHot next = current;
 
-    // 1. Unpack & Clamp View Angles
-    constexpr float ANGLE_SCALE = 180.0f / 32767.0f;
-    float pitchDeg = static_cast<float>(cmd.pitch) * ANGLE_SCALE;
-    float yawDeg   = static_cast<float>(cmd.yaw) * ANGLE_SCALE;
-    pitchDeg = std::clamp(pitchDeg, -89.0f, 89.0f);
+    // 1. Unpack & Clamp View Angles (Bit-exact float)
+    const float pitchDeg = std::clamp(cmd.pitch, -89.0f, 89.0f);
+    const float yawDeg   = cmd.yaw;
     next.viewAngles = Vec2{pitchDeg, yawDeg};
 
     // 2. Jump Impulse & Liftoff
@@ -199,31 +197,13 @@ PlayerStateHot StepPlayer(
 
     if (wasCrouched && !isCrouched) {
         // Player wants to uncrouch (stand up).
-        if (next.onGround) {
-            // Check for ceiling headroom before expanding capsule from crouch to stand.
-            const Vec3 headCheckDelta{0.0f, 0.0f, HULL_DELTA * 2.0f};
-            const SweepHit headHit = world.SweepCapsule(next.position, headCheckDelta, KinematicConfig::STAND_RADIUS, KinematicConfig::CROUCH_HALF_H);
+        // Trace upward from crouching capsule to ensure headroom for full standing height.
+        const Vec3 headCheckDelta{0.0f, 0.0f, HULL_DELTA * 2.0f};
+        const SweepHit headHit = world.SweepCapsule(next.position, headCheckDelta, KinematicConfig::STAND_RADIUS, KinematicConfig::CROUCH_HALF_H);
 
-            if (headHit.hasHit) {
-                // Ceiling blocks standing up: remain crouched
-                isCrouched = true;
-            } else {
-                // Headroom is clear: raise capsule center so feet stay planted at the floor surface
-                next.position.z += HULL_DELTA;
-            }
-        } else {
-            // Mid-air uncrouch: legs extend back down, capsule center drops back by HULL_DELTA
-            next.position.z -= HULL_DELTA;
-        }
-    } else if (!wasCrouched && isCrouched) {
-        // Player transitions from standing to crouching.
-        if (next.onGround) {
-            // On ground: drop capsule center while grounded so feet remain planted on the ground
-            next.position.z -= HULL_DELTA;
-        } else {
-            // Mid-air crouch (jump-crouch): pull legs UP towards chest!
-            // Raising capsule center by HULL_DELTA maintains constant head/eye elevation while tucking feet up.
-            next.position.z += HULL_DELTA;
+        if (headHit.hasHit) {
+            // Ceiling blocks standing up: remain crouched
+            isCrouched = true;
         }
     }
 

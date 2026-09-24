@@ -37,6 +37,9 @@ namespace client {
 struct DebugTabModel {
     bool drawHitboxes{false};
     bool showTelemetry{true};
+    bool showNetGhost{false};
+    bool showNetTimeline{false};
+    bool dumpTick{false};
     bool showCollision{false};
     bool drawBulletTracer{true};
     bool drawBulletImpact{true};

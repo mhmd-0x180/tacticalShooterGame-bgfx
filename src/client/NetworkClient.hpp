@@ -78,6 +78,15 @@ public:
     [[nodiscard]] const simulation::PlayerStateHot& GetPredictedState() const noexcept {
         return m_predictionEngine.GetPredictedState();
     }
+    [[nodiscard]] const simulation::PlayerStateHot& GetAuthoritativeState() const noexcept {
+        return m_predictionEngine.GetAuthoritativeState();
+    }
+    [[nodiscard]] const simulation::PlayerStateHot& GetPreviousAuthoritativeState() const noexcept {
+        return m_predictionEngine.GetPreviousAuthoritativeState();
+    }
+    [[nodiscard]] simulation::Vec3 GetInterpolatedAuthoritativePos(float alpha) const noexcept {
+        return m_predictionEngine.GetInterpolatedAuthoritativePos(alpha);
+    }
 
     void SetLocalPredictedState(const simulation::PlayerStateHot& state) noexcept {
         m_predictionEngine.Initialize(state);
@@ -91,8 +100,20 @@ public:
     [[nodiscard]] RemoteEntityManager& GetRemoteEntityManager() noexcept {
         return m_remoteEntityManager;
     }
-    [[nodiscard]] const RemoteEntityManager& GetRemoteEntityManager() const noexcept {
-        return m_remoteEntityManager;
+    enum class TimelineType : uint8_t {
+        SentCmd = 0,
+        AckSnapshot,
+        Misprediction
+    };
+    struct TimelineEvent {
+        uint32_t sequence{0};
+        uint32_t tick{0};
+        TimelineType type{TimelineType::SentCmd};
+        uint8_t  rollbackDepth{0};
+    };
+
+    [[nodiscard]] const core::RingBuffer<TimelineEvent, 64>& GetTimelineEvents() const noexcept {
+        return m_timelineEvents;
     }
 
 private:
@@ -106,6 +127,7 @@ private:
     PredictionEngine                             m_predictionEngine{};
     RemoteEntityManager                          m_remoteEntityManager{};
     core::RingBuffer<simulation::UserCommand, CMD_HISTORY_CAPACITY> m_cmdHistory{};
+    core::RingBuffer<TimelineEvent, 64>          m_timelineEvents{};
 
     uint32_t m_lastSentSeq{0};
     uint32_t m_lastAckSeq{0};

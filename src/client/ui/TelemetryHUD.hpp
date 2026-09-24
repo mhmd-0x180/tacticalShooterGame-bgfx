@@ -42,7 +42,7 @@ public:
     void Shutdown() noexcept;
 
     /// Updates bound data model variables and marks dirty state.
-    void Update(const PerformanceMetrics& metrics, int msaa = 4, const char* windowMode = "WINDOWED", const char* aniso = "16x", bool mipmaps = true) noexcept;
+    void Update(const PerformanceMetrics& metrics, int msaa = 4, const char* windowMode = "WINDOWED", const char* aniso = "16x", bool mipmaps = true, const char* timeline = nullptr) noexcept;
 
     /// Updates navigation, player position, velocity, and fly mode status in the HUD.
     void UpdateNavigation(
@@ -90,6 +90,7 @@ private:
     Rml::String m_netLoss{""};
     Rml::String m_netBandwidth{""};
     Rml::String m_netRollback{""};
+    Rml::String m_netTimeline{""};
 
     // Bound DataModel Variables - Navigation
     Rml::String m_navMode{"FREE FLY"};

@@ -13,6 +13,9 @@ namespace core {
 // -----------------------------------------------------------------------------
 REGISTER_CVAR(cl_drawhitboxes, false, CVAR_CHEAT, "Toggles rendering of OBB bone capsules");
 REGISTER_CVAR(cl_showtelemetry, true, CVAR_ARCHIVE, "Toggles HUD performance, networking, and coordinate telemetry overlay");
+REGISTER_CVAR(cl_shownetghost, false, CVAR_CHEAT, "Renders authoritative server position/capsule ghost wireframe");
+REGISTER_CVAR(cl_shownettimeline, false, CVAR_ARCHIVE, "Renders real-time command/snapshot timeline bar on HUD");
+REGISTER_CVAR(net_dumptick, false, CVAR_ARCHIVE, "Dumps a detailed trace log of state comparisons upon prediction mismatch");
 REGISTER_CVAR(net_fakeping, 0.0f, CVAR_CHEAT, "Delays packet dispatch by N ms in debug builds");
 REGISTER_CVAR(net_fakeloss, 0.0f, CVAR_CHEAT, "Drops X% of incoming/outgoing UDP packets");
 REGISTER_CVAR(r_showCollision, false, CVAR_CHEAT, "Draws static map collision world wireframe geometry");

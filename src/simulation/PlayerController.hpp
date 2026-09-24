@@ -9,15 +9,15 @@ namespace simulation {
 // Movement Configuration Constants
 // -----------------------------------------------------------------------------
 namespace MovementConfig {
-    inline constexpr float STOP_SPEED       = 2.50f;   // m/s threshold for aggressive counter-strafe friction
-    inline constexpr float FRICTION         = 5.2f;    // Ground friction coefficient
-    inline constexpr float GROUND_ACCEL     = 5.5f;    // Ground acceleration multiplier
-    inline constexpr float AIR_ACCEL_CLAMP  = 1.5f;    // Air acceleration strictly clamped to prevent uncontrolled air-strafing
-    inline constexpr float MAX_RUN_SPEED    = 6.50f;   // Maximum uncrouched run speed (m/s, ~23.4 km/h)
-    inline constexpr float MAX_WALK_SPEED   = 3.50f;   // Walk speed (m/s, ~12.6 km/h)
-    inline constexpr float MAX_CROUCH_SPEED = 2.10f;   // Crouch speed (m/s, ~7.6 km/h)
-    inline constexpr float JUMP_IMPULSE     = 4.80f;   // Instantaneous vertical jump velocity (~1.15m jump apex)
-    inline constexpr float GRAVITY          = 12.0f;   // Downward gravitational acceleration (m/s^2, snappy FPS curve)
+    inline constexpr float STOP_SPEED       = 1.90f;   // Crisp counter-strafe threshold (CS:GO / CS2 stopSpeed)
+    inline constexpr float FRICTION         = 6.5f;    // Snappy, grounded friction (no sliding/skating)
+    inline constexpr float GROUND_ACCEL     = 7.0f;    // Immediate, responsive acceleration
+    inline constexpr float AIR_ACCEL_CLAMP  = 1.2f;    // Tight air control without floatiness
+    inline constexpr float MAX_RUN_SPEED    = 5.80f;   // Tactical run speed (~20.8 km/h, matches CS knife/pistol run speed)
+    inline constexpr float MAX_WALK_SPEED   = 3.10f;   // Tactical walk speed (~11.1 km/h)
+    inline constexpr float MAX_CROUCH_SPEED = 1.95f;   // Crouch speed (~7.0 km/h)
+    inline constexpr float JUMP_IMPULSE     = 6.5f;   // Snappy vertical jump (~0.72m jump apex)
+    inline constexpr float GRAVITY          = 20.0f;   // Heavy, authentic tactical gravity (no moon jump)
     inline constexpr float CAPSULE_RADIUS   = 0.35f;   // Player capsule radius (0.35m, 0.70m shoulder span)
     inline constexpr float STAND_HALF_H     = 0.90f;   // Standing capsule half-height (1.80m total height)
     inline constexpr float CROUCH_HALF_H    = 0.675f;  // Crouching capsule half-height (1.35m total height)

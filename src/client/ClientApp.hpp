@@ -107,6 +107,7 @@ private:
     renderer::BgfxRenderer              m_bgfxRenderer{};
     uint32_t                            m_mapModelHandle{0};
     uint32_t                            m_characterModelHandle{0};
+    float                               m_characterScale{1.0f};
     uint32_t                            m_weaponModelHandle{0};
 
     renderer::DirectionalLight          m_dirLight{

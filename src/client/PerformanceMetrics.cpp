@@ -1,4 +1,5 @@
 #include "PerformanceMetrics.hpp"
+#include "core/ConsoleVariables.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -402,9 +403,10 @@ void TelemetryCollector::UpdateNetwork(HSteamNetConnection conn) noexcept {
     net.connected = (status.m_eState == k_ESteamNetworkingConnectionState_Connected);
 
     // Ping: -1 means "unknown yet" - keep the last good value instead of polluting the window.
+    // GNS measures the exact socket ping (including simulated FakePacketLag).
     if (status.m_nPing >= 0) {
         m_lastGoodPing = status.m_nPing;
-        m_pingWindow.Push(static_cast<float>(status.m_nPing));
+        m_pingWindow.Push(static_cast<float>(m_lastGoodPing));
     }
     net.pingMs = m_lastGoodPing;
     if (m_pingWindow.Count() > 0) {

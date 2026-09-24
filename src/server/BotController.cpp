@@ -7,12 +7,10 @@ namespace server {
 namespace {
 
 constexpr float RAD2DEG = 180.0f / 3.14159265358979323846f;
-constexpr float DEG2INT16 = 32767.0f / 180.0f;
 constexpr float ARRIVAL_THRESHOLD_SQ = 1.0f * 1.0f; // 1.0 meter arrival radius squared
 
-// Direction vector to encoded (pitch, yaw) in UserCommand format
-// pitchRad = asin(dir.z), yawRad = atan2(dir.y, dir.x)
-void DirectionToPitchYawInt16(const simulation::Vec3& dir, int16_t& outPitch, int16_t& outYaw) noexcept {
+// Direction vector to (pitch, yaw) in UserCommand format (float degrees)
+void DirectionToPitchYaw(const simulation::Vec3& dir, float& outPitch, float& outYaw) noexcept {
     const float horizLen = std::sqrt(dir.x * dir.x + dir.y * dir.y);
     float pitchDeg = 0.0f;
     float yawDeg = 0.0f;
@@ -26,8 +24,8 @@ void DirectionToPitchYawInt16(const simulation::Vec3& dir, int16_t& outPitch, in
         yawDeg = std::atan2(dir.y, dir.x) * RAD2DEG;
     }
 
-    outPitch = static_cast<int16_t>(std::round(pitchDeg * DEG2INT16));
-    outYaw   = static_cast<int16_t>(std::round(yawDeg * DEG2INT16));
+    outPitch = pitchDeg;
+    outYaw   = yawDeg;
 }
 
 } // anonymous namespace
@@ -50,14 +48,14 @@ simulation::UserCommand GenerateBotCommand(
         case BotBehavior::Stationary: {
             // Stationary mode: moveForward = 0, moveRight = 0, buttons = 0.
             // Pitch/yaw computed to face stationaryFacingDirection.
-            DirectionToPitchYawInt16(config.stationaryFacingDirection, cmd.pitch, cmd.yaw);
+            DirectionToPitchYaw(config.stationaryFacingDirection, cmd.pitch, cmd.yaw);
             break;
         }
 
         case BotBehavior::Patrol: {
             if (config.numWaypoints == 0) {
                 // Degenerate config fallback: stationary facing forward
-                DirectionToPitchYawInt16(simulation::Vec3{1.0f, 0.0f, 0.0f}, cmd.pitch, cmd.yaw);
+                DirectionToPitchYaw(simulation::Vec3{1.0f, 0.0f, 0.0f}, cmd.pitch, cmd.yaw);
                 break;
             }
 
@@ -71,7 +69,7 @@ simulation::UserCommand GenerateBotCommand(
                 // Face toward the NEXT waypoint so it looks poised to move rather than idle-staring
                 const uint32_t nextWaypointIndex = (state.currentWaypointIndex + 1) % config.numWaypoints;
                 const simulation::Vec3 lookDelta = config.waypoints[nextWaypointIndex].position - botPlayer.position;
-                DirectionToPitchYawInt16(lookDelta, cmd.pitch, cmd.yaw);
+                DirectionToPitchYaw(lookDelta, cmd.pitch, cmd.yaw);
 
                 // Zero movement while paused
                 cmd.moveForward = 0;
@@ -90,13 +88,13 @@ simulation::UserCommand GenerateBotCommand(
                     // Face toward the newly selected waypoint
                     const simulation::Vec3 nextTargetPos = config.waypoints[state.currentWaypointIndex].position;
                     const simulation::Vec3 nextLookDelta = nextTargetPos - botPlayer.position;
-                    DirectionToPitchYawInt16(nextLookDelta, cmd.pitch, cmd.yaw);
+                    DirectionToPitchYaw(nextLookDelta, cmd.pitch, cmd.yaw);
 
                     cmd.moveForward = 0;
                     cmd.moveRight   = 0;
                 } else {
                     // Moving toward target waypoint
-                    DirectionToPitchYawInt16(toTarget, cmd.pitch, cmd.yaw);
+                    DirectionToPitchYaw(toTarget, cmd.pitch, cmd.yaw);
 
                     const float clampedSpeed = std::clamp(config.moveSpeed, 0.0f, 1.0f);
                     cmd.moveForward = static_cast<int8_t>(std::round(127.0f * clampedSpeed));

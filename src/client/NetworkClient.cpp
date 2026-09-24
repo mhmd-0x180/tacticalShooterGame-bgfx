@@ -1,8 +1,10 @@
 #include "NetworkClient.hpp"
+#include "core/ConsoleVariables.hpp"
 
 #include <iostream>
 #include <cstring>
 #include <bit>
+#include <cmath>
 
 namespace client {
 
@@ -89,19 +91,17 @@ void NetworkClient::SendTickInput(const simulation::UserCommand& currentCmd) noe
     m_cmdHistory[currentCmd.sequenceNumber] = currentCmd;
     m_lastSentSeq = currentCmd.sequenceNumber;
 
-    // Pack current command plus up to 2 preceding unacknowledged commands (3 redundant inputs total)
+    // Pack up to 2 preceding unacknowledged commands plus current command (chronological ascending order: [N-2, N-1, N])
     simulation::UserCommand commandsToSend[3];
-    commandsToSend[0] = currentCmd;
-    uint8_t count = 1;
+    uint8_t count = 0;
 
-    if (currentCmd.sequenceNumber > 1) {
-        commandsToSend[1] = m_cmdHistory[currentCmd.sequenceNumber - 1];
-        count = 2;
-    }
     if (currentCmd.sequenceNumber > 2) {
-        commandsToSend[2] = m_cmdHistory[currentCmd.sequenceNumber - 2];
-        count = 3;
+        commandsToSend[count++] = m_cmdHistory[currentCmd.sequenceNumber - 2];
     }
+    if (currentCmd.sequenceNumber > 1) {
+        commandsToSend[count++] = m_cmdHistory[currentCmd.sequenceNumber - 1];
+    }
+    commandsToSend[count++] = currentCmd;
 
     // Serialize into stack buffer (zero dynamic allocations)
     uint8_t payload[128];
@@ -114,8 +114,8 @@ void NetworkClient::SendTickInput(const simulation::UserCommand& currentCmd) noe
         const auto& cmd = commandsToSend[i];
         writer.WriteBits(cmd.sequenceNumber, 32);
         writer.WriteBits(cmd.clientTick, 32);
-        writer.WriteBits(static_cast<uint16_t>(cmd.pitch), 16);
-        writer.WriteBits(static_cast<uint16_t>(cmd.yaw), 16);
+        writer.WriteBits(std::bit_cast<uint32_t>(cmd.pitch), 32);
+        writer.WriteBits(std::bit_cast<uint32_t>(cmd.yaw), 32);
         writer.WriteBits(cmd.buttons, 8);
         writer.WriteBits(static_cast<uint8_t>(cmd.moveForward), 8);
         writer.WriteBits(static_cast<uint8_t>(cmd.moveRight), 8);
@@ -159,18 +159,35 @@ void NetworkClient::PollIncomingPackets() noexcept {
         }
     }
 
+    // Dynamically configure artificial simulated lag & loss if CVars change
+    // FakePacketLag_Send delays outbound packets by fakePing / 2 ms, and Recv delays inbound packets by fakePing / 2 ms.
+    // Together, this produces an exact round-trip ping (RTT) equal to fakePing ms.
+    if (auto* utils = SteamNetworkingUtils()) {
+        const float fakePing = core::net_fakeping.GetFloat();
+        const float fakeLoss = core::net_fakeloss.GetFloat();
+        const int32_t oneWayLagMs = static_cast<int32_t>(std::max(0.0f, fakePing * 0.5f));
+        const float lossPct = std::clamp(fakeLoss, 0.0f, 100.0f);
+
+        utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_FakePacketLag_Send, oneWayLagMs);
+        utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_FakePacketLag_Recv, oneWayLagMs);
+        utils->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketLoss_Send, lossPct);
+        utils->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketLoss_Recv, lossPct);
+    }
+
     // Query round-trip latency (ping)
     SteamNetConnectionRealTimeStatus_t status;
     if (m_netSockets->GetConnectionRealTimeStatus(m_connection, &status, 0, nullptr)) {
         m_pingMs = status.m_nPing;
     }
 
-    // Periodic telemetry log (every 2.0s) confirming rollback corrections
+    // Periodic telemetry log (every 2.0s) confirming rollback corrections and measured ping
     const auto now = std::chrono::steady_clock::now();
     if (now - m_lastPingLogTime >= std::chrono::seconds(2)) {
         m_lastPingLogTime = now;
         const uint32_t mispredictions = m_predictionEngine.GetMispredictionCount();
-        std::cout << "[Live GNS 128Hz] Ping: " << m_pingMs << " ms | Rollback Corrections: " << mispredictions
+        const int leadTicks = static_cast<int>(m_lastSentSeq - m_lastAckSeq);
+        std::cout << "[Live GNS 128Hz] Ping: " << m_pingMs << " ms | Lead: " << leadTicks
+                  << " ticks | Rollbacks: " << mispredictions
                   << (mispredictions == 0 ? " (zero drift)" : " (PREDICTION DRIFT)") << '\n';
     }
 }
@@ -237,7 +254,21 @@ void NetworkClient::HandleSnapshotPacket(const uint8_t* data, size_t sizeBytes) 
     }
 
     // Reconcile and trigger rollback / verification
+    const uint32_t mispredictsBefore = m_predictionEngine.GetMispredictionCount();
     m_predictionEngine.OnServerSnapshotReceived(authState, lastAckSeq, serverStateHash);
+    const uint32_t mispredictsAfter = m_predictionEngine.GetMispredictionCount();
+
+    // Record timeline snapshot event
+    TimelineEvent ev{};
+    ev.sequence = lastAckSeq;
+    ev.tick = serverTick;
+    if (mispredictsAfter > mispredictsBefore) {
+        ev.type = TimelineType::Misprediction;
+        ev.rollbackDepth = static_cast<uint8_t>(std::min<uint32_t>(255u, m_lastSentSeq > lastAckSeq ? (m_lastSentSeq - lastAckSeq) : 1u));
+    } else {
+        ev.type = TimelineType::AckSnapshot;
+    }
+    m_timelineEvents.Push(ev);
 
     // Parse remote entities appended after state hash
     if (reader.GetRemainingBits() >= 8) {
