@@ -119,7 +119,7 @@ struct UserCommand {
     uint8_t  buttons{0};           // Button bitmask (ButtonFlags)
     int8_t   moveForward{0};       // Forward/backward (-127 to +127)
     int8_t   moveRight{0};         // Strafe left/right (-127 to +127)
-    uint8_t  selectedWeaponId{1};  // Active equipped weapon ID (WeaponId::Vandal = 1, etc.)
+    uint8_t  selectedWeaponId{1};  // Active equipped weapon ID (WeaponId::M4A1 = 1, etc.)
 };
 #pragma pack(pop)
 

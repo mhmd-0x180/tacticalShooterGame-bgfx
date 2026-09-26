@@ -20,9 +20,9 @@
 
             <!-- Square Selectable Weapon Cards Grid -->
             <div class="weapon-grid">
-                <!-- 1. Vandal -->
+                <!-- 1. M4A1 -->
                 <div class="weapon-card" data-class-equipped="buy.selectedWeaponId == 1" data-event-click="select_weapon(1)">
-                    <div class="weapon-name">VANDAL</div>
+                    <div class="weapon-name">M4A1</div>
                     <div class="weapon-cost">$2,900</div>
                     <div class="weapon-stats">
                         <div class="stat-row">

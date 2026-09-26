@@ -65,8 +65,8 @@ struct ClientSession {
     uint32_t                                                 lastSimulatedSeq{0};
     simulation::UserCommand                                  lastExecutedCmd{};
     simulation::PlayerStateHot                               state{};
-    uint32_t                                                 activeWeaponId{simulation::WeaponId::Vandal};
-    simulation::WeaponState                                  weaponState{simulation::CreateInitialWeaponState(simulation::G_WEAPON_VANDAL)};
+    uint32_t                                                 activeWeaponId{simulation::WeaponId::M4A1};
+    simulation::WeaponState                                  weaponState{simulation::CreateInitialWeaponState(simulation::G_WEAPON_M4A1)};
     simulation::Vec3                                         lastFiredDirection{0.0f, 0.0f, 0.0f};
     core::RingBuffer<simulation::UserCommand, CMD_BUFFER_SZ> commandQueue{};
 };
@@ -205,8 +205,8 @@ void OnConnectionStatusChanged(SteamNetConnectionStatusChangedCallback_t* info) 
                 client.active = true;
                 client.lastReceivedSeq = 0;
                 client.lastSimulatedSeq = 0;
-                client.activeWeaponId = simulation::WeaponId::Vandal;
-                client.weaponState = simulation::CreateInitialWeaponState(simulation::G_WEAPON_VANDAL);
+                client.activeWeaponId = simulation::WeaponId::M4A1;
+                client.weaponState = simulation::CreateInitialWeaponState(simulation::G_WEAPON_M4A1);
                 client.commandQueue.Clear();
 
                 // Initialize spawn state matching exact map spawn coordinates
@@ -464,9 +464,9 @@ void ExecuteTick(uint32_t currentTick) {
                     simulation::TICK_DELTA
                 );
 
-                const uint32_t activeWeaponId = (cmd.selectedWeaponId != 0) ? cmd.selectedWeaponId : simulation::WeaponId::Vandal;
+                const uint32_t activeWeaponId = (cmd.selectedWeaponId != 0) ? cmd.selectedWeaponId : simulation::WeaponId::M4A1;
                 const simulation::WeaponDef* weaponDefPtr = simulation::FindWeaponDefById(activeWeaponId);
-                const simulation::WeaponDef& weaponDef = weaponDefPtr ? *weaponDefPtr : simulation::G_WEAPON_VANDAL;
+                const simulation::WeaponDef& weaponDef = weaponDefPtr ? *weaponDefPtr : simulation::G_WEAPON_M4A1;
 
                 // If weapon switch occurred, initialize fresh weapon state for new weapon
                 if (client.activeWeaponId != activeWeaponId) {

@@ -44,7 +44,7 @@ simulation::UserCommand GenerateBotCommand(
     cmd.buttons          = simulation::ButtonFlags::ATTACK;
     cmd.moveForward      = 0;
     cmd.moveRight        = 0;
-    cmd.selectedWeaponId = static_cast<uint8_t>(simulation::WeaponId::Vandal);
+    cmd.selectedWeaponId = static_cast<uint8_t>(simulation::WeaponId::M4A1);
 
     switch (config.behavior) {
         case BotBehavior::Stationary: {

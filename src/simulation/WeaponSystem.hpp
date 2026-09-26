@@ -14,14 +14,13 @@ namespace simulation {
 // -----------------------------------------------------------------------------
 namespace WeaponId {
     inline constexpr uint32_t None        = 0;
-    inline constexpr uint32_t Vandal      = 1;
+    inline constexpr uint32_t M4A1        = 1;
     inline constexpr uint32_t AK12        = 2;
     inline constexpr uint32_t DesertEagle = 3;
     inline constexpr uint32_t Korth       = 4;
 
-    // Backward compatibility aliases
-    inline constexpr uint32_t Rifle   = Vandal;
-    inline constexpr uint32_t Phantom = AK12;
+    // Standard alias
+    inline constexpr uint32_t Rifle       = M4A1;
 }
 
 // -----------------------------------------------------------------------------
@@ -160,9 +159,9 @@ static_assert(std::is_standard_layout_v<FireResult> && std::is_trivially_copyabl
 // 5. Weapon Definitions Factory Functions
 // -----------------------------------------------------------------------------
 
-// Weapon 1: Vandal Rifle (640 RPM, flat 160/40/34 damage, tactical S-curve)
-inline constexpr uint32_t VANDAL_RECOIL_COUNT = 25;
-extern const std::array<RecoilShot, VANDAL_RECOIL_COUNT> G_VANDAL_RECOIL_TABLE;
+// Weapon 1: M4A1 Tactical Carbine (640 RPM, flat 160/40/34 damage, tactical S-curve)
+inline constexpr uint32_t M4A1_RECOIL_COUNT = 25;
+extern const std::array<RecoilShot, M4A1_RECOIL_COUNT> G_M4A1_RECOIL_TABLE;
 
 // Weapon 2: AK-12 Tactical Rifle (700 RPM, 140/35/29 damage, tight climb)
 inline constexpr uint32_t AK12_RECOIL_COUNT = 30;
@@ -176,16 +175,16 @@ extern const std::array<RecoilShot, DEAGLE_RECOIL_COUNT> G_DEAGLE_RECOIL_TABLE;
 inline constexpr uint32_t KORTH_RECOIL_COUNT = 6;
 extern const std::array<RecoilShot, KORTH_RECOIL_COUNT> G_KORTH_RECOIL_TABLE;
 
-// Backward compatibility references
-inline constexpr uint32_t RIFLE_RECOIL_COUNT = VANDAL_RECOIL_COUNT;
+// Aliases
+inline constexpr uint32_t RIFLE_RECOIL_COUNT = M4A1_RECOIL_COUNT;
 inline constexpr uint32_t MARKSMAN_RECOIL_COUNT = AK12_RECOIL_COUNT;
-#define G_RIFLE_RECOIL_TABLE G_VANDAL_RECOIL_TABLE
+#define G_RIFLE_RECOIL_TABLE G_M4A1_RECOIL_TABLE
 #define G_MARKSMAN_RECOIL_TABLE G_AK12_RECOIL_TABLE
 
-[[nodiscard]] constexpr WeaponDef CreateVandalDef() noexcept {
+[[nodiscard]] constexpr WeaponDef CreateM4A1Def() noexcept {
     WeaponDef def{};
-    def.weaponId = WeaponId::Vandal;
-    def.name = {'V', 'a', 'n', 'd', 'a', 'l', ' ', 'R', 'i', 'f', 'l', 'e', '\0'};
+    def.weaponId = WeaponId::M4A1;
+    def.name = {'M', '4', 'A', '1', ' ', 'R', 'i', 'f', 'l', 'e', '\0'};
     def.magazineSize = 25;
     def.defaultReserveAmmo = 999999;
     def.fireIntervalTicks = 12;      // ~640 RPM at 128 Hz (0.09375s per shot)
@@ -202,8 +201,8 @@ inline constexpr uint32_t MARKSMAN_RECOIL_COUNT = AK12_RECOIL_COUNT;
     };
     def.numDamageBrackets = 1;
 
-    def.recoilTable = G_VANDAL_RECOIL_TABLE.data();
-    def.recoilTableLength = VANDAL_RECOIL_COUNT;
+    def.recoilTable = G_M4A1_RECOIL_TABLE.data();
+    def.recoilTableLength = M4A1_RECOIL_COUNT;
     def.recoilTableLoops = true;          // Loops ceiling-sway entries indefinitely during sustained fire
     def.recoilLoopStartIndex = 11;        // Loop starts at entry 11 (shot 12)
     def.patternResetTicks = 45;           // ~0.35s pause resets spray pattern to shot 1
@@ -352,18 +351,17 @@ inline constexpr uint32_t MARKSMAN_RECOIL_COUNT = AK12_RECOIL_COUNT;
     return def;
 }
 
-// Backward compatibility alias factory functions
-[[nodiscard]] constexpr WeaponDef CreateRifleDef() noexcept { return CreateVandalDef(); }
+// Factory aliases
+[[nodiscard]] constexpr WeaponDef CreateRifleDef() noexcept { return CreateM4A1Def(); }
 [[nodiscard]] constexpr WeaponDef CreateHeavyRifleDef() noexcept { return CreateAK12Def(); }
 
-inline constexpr WeaponDef G_WEAPON_VANDAL       = CreateVandalDef();
+inline constexpr WeaponDef G_WEAPON_M4A1         = CreateM4A1Def();
 inline constexpr WeaponDef G_WEAPON_AK12         = CreateAK12Def();
 inline constexpr WeaponDef G_WEAPON_DESERT_EAGLE = CreateDesertEagleDef();
 inline constexpr WeaponDef G_WEAPON_KORTH        = CreateKorthDef();
 
-// Backward compatibility aliases
-inline constexpr WeaponDef G_WEAPON_RIFLE        = G_WEAPON_VANDAL;
-inline constexpr WeaponDef G_WEAPON_PHANTOM      = G_WEAPON_AK12;
+// Alias
+inline constexpr WeaponDef G_WEAPON_RIFLE        = G_WEAPON_M4A1;
 
 [[nodiscard]] constexpr WeaponState CreateInitialWeaponState(const WeaponDef& def) noexcept {
     WeaponState state{};
@@ -378,18 +376,18 @@ inline constexpr WeaponDef G_WEAPON_PHANTOM      = G_WEAPON_AK12;
 }
 
 [[nodiscard]] inline const WeaponDef* FindWeaponDefById(uint32_t id) noexcept {
-    if (id == WeaponId::Vandal)      return &G_WEAPON_VANDAL;
+    if (id == WeaponId::M4A1)        return &G_WEAPON_M4A1;
     if (id == WeaponId::AK12)        return &G_WEAPON_AK12;
     if (id == WeaponId::DesertEagle) return &G_WEAPON_DESERT_EAGLE;
     if (id == WeaponId::Korth)       return &G_WEAPON_KORTH;
-    return &G_WEAPON_VANDAL;
+    return &G_WEAPON_M4A1;
 }
 
 [[nodiscard]] inline const WeaponDef* FindWeaponDefByName(std::string_view name) noexcept {
-    if (name == "vandal" || name == "Vandal" || name == "rifle" || name == "Rifle") {
-        return &G_WEAPON_VANDAL;
+    if (name == "m4a1" || name == "M4A1" || name == "m4" || name == "M4" || name == "rifle" || name == "Rifle") {
+        return &G_WEAPON_M4A1;
     }
-    if (name == "ak12" || name == "ak-12" || name == "AK12" || name == "AK-12" || name == "phantom" || name == "Phantom") {
+    if (name == "ak12" || name == "ak-12" || name == "AK12" || name == "AK-12") {
         return &G_WEAPON_AK12;
     }
     if (name == "desert-eagle" || name == "deagle" || name == "Desert Eagle" || name == "DesertEagle") {

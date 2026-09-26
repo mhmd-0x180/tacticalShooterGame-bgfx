@@ -28,7 +28,7 @@
 
         <!-- Bottom Right: Ammo & Reloading Display -->
         <div id="ammo-panel">
-            <div id="weapon-name" class="panel-label">VANDAL RIFLE</div>
+            <div id="weapon-name" class="panel-label">M4A1 RIFLE</div>
             <div id="ammo-display">25 / 999999</div>
         </div>
     </div>

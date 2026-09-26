@@ -125,7 +125,7 @@ void SimulationThread::ThreadLoop(uint32_t coreAffinity) noexcept {
                 if (m_audioQueue) {
                     client::audio::AudioCommand audioCmd{};
                     audioCmd.type = client::audio::AudioCommandType::PlaySound;
-                    audioCmd.soundId = client::audio::SoundId::WeaponVandalFire;
+                    audioCmd.soundId = client::audio::SoundId::WeaponM4A1Fire;
                     audioCmd.flags = client::audio::AudioFlag_UI; // Direct 2D for local player
                     audioCmd.volume = 1.0f;
                     audioCmd.pitch = 1.0f;

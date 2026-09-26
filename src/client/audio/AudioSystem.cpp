@@ -69,8 +69,8 @@ static void GenerateSyntheticSfx(DecodedSoundAsset& asset, SoundId id) {
     };
 
     switch (id) {
-        case SoundId::WeaponVandalFire: {
-            // Heavy 7.62mm rifle report: sharp transient crack + punchy low resonance + metallic bolt decay
+        case SoundId::WeaponM4A1Fire: {
+            // Heavy 7.62mm / 5.56mm tactical rifle report: sharp transient crack + punchy low resonance
             const uint32_t totalSamples = SR * 35 / 100; // 350ms
             asset.pcmData.reserve(totalSamples);
             float phase = 0.0f;
@@ -86,8 +86,8 @@ static void GenerateSyntheticSfx(DecodedSoundAsset& asset, SoundId id) {
             }
             break;
         }
-        case SoundId::WeaponPhantomFire: {
-            // Suppressed 5.56mm rifle report: crisp subsonic snap + damped mechanical thud
+        case SoundId::WeaponAK12Fire: {
+            // Rapid-fire tactical rifle report: crisp subsonic snap + damped mechanical thud
             const uint32_t totalSamples = SR * 25 / 100; // 250ms
             asset.pcmData.reserve(totalSamples);
             float phase = 0.0f;

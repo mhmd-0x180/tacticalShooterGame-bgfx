@@ -10,9 +10,9 @@ namespace simulation {
 // Total cumulative pitch calibrated to ~6-9 degrees, with natural rise, lateral sway, and settle.
 // -----------------------------------------------------------------------------
 
-// Vandal Tactical Assault Rifle: 25-round pattern
+// M4A1 Tactical Assault Rifle: 25-round pattern
 // Full tactical climb to ~6.4 degrees total pitch, wide lateral S-curve sway, and ceiling loop
-const std::array<RecoilShot, VANDAL_RECOIL_COUNT> G_VANDAL_RECOIL_TABLE = {{
+const std::array<RecoilShot, M4A1_RECOIL_COUNT> G_M4A1_RECOIL_TABLE = {{
     // --- Climb phase: shots 1-11 (full tactical climb to ~6.4 degrees) ---
     { 0.70f,  0.00f }, // Shot 1
     { 0.95f, -0.05f }, // Shot 2

@@ -130,7 +130,7 @@ simulation::UserCommand InputManager::GenerateUserCommand(uint32_t currentTick) 
     cmd.buttons          = buttons;
     cmd.moveForward      = static_cast<int8_t>(std::clamp(moveFwd, -127, 127));
     cmd.moveRight        = static_cast<int8_t>(std::clamp(moveRight, -127, 127));
-    cmd.selectedWeaponId = static_cast<uint8_t>(simulation::WeaponId::Vandal);
+    cmd.selectedWeaponId = static_cast<uint8_t>(simulation::WeaponId::M4A1);
 
     return cmd;
 }

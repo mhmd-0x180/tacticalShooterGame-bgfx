@@ -293,13 +293,13 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
         LOG_WARN(core::LogCategory::Resource, "ClientApp: Map file 'new_dust2.glb' not found");
     }
 
-    // 6b. Load All First-Person Weapon Models (vandal.glb, ak12.glb, desert-eagle.glb, korth.glb)
+    // 6b. Load All First-Person Weapon Models (vandal.glb / m4a1.glb, ak12.glb, desert-eagle.glb, korth.glb)
     const struct WeaponModelEntry {
         uint32_t weaponId;
         const char* filename;
         const char* name;
     } weaponModelEntries[] = {
-        { simulation::WeaponId::Vandal,      "vandal.glb",       "Vandal Rifle" },
+        { simulation::WeaponId::M4A1,        "vandal.glb",       "M4A1 Tactical" },
         { simulation::WeaponId::AK12,        "ak12.glb",         "AK-12 Tactical" },
         { simulation::WeaponId::DesertEagle, "desert-eagle.glb", "Desert Eagle" },
         { simulation::WeaponId::Korth,       "korth.glb",        "Korth Revolver" }
@@ -326,8 +326,8 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
         }
     }
 
-    // Default equipped active weapon model (Vandal)
-    m_weaponModelHandle = m_weaponModels[simulation::WeaponId::Vandal];
+    // Default equipped active weapon model (M4A1)
+    m_weaponModelHandle = m_weaponModels[simulation::WeaponId::M4A1];
     if (m_weaponModelHandle == 0) {
         // Fallback to whichever weapon model successfully loaded
         for (size_t i = 1; i < m_weaponModels.size(); ++i) {
@@ -529,7 +529,7 @@ void ClientApp::ProcessInput(float dt) noexcept {
             } else if (ev.key.key == SDLK_RIGHT || ev.key.key == SDLK_UP) {
                 NextWeaponSound();
             } else if (ev.key.key == SDLK_1) {
-                SelectWeapon(simulation::WeaponId::Vandal);
+                SelectWeapon(simulation::WeaponId::M4A1);
             } else if (ev.key.key == SDLK_2) {
                 SelectWeapon(simulation::WeaponId::AK12);
             } else if (ev.key.key == SDLK_3) {
@@ -890,7 +890,7 @@ void ClientApp::Render(float renderAlpha, float dt) noexcept {
             // Play 3D gunshot sound at remote entity's position
             const float sndPos[3] = {shot.position.x, shot.position.y, shot.position.z};
             audio::AudioSystem::Get().PlaySound3D(
-                audio::SoundId::WeaponVandalFire,
+                audio::SoundId::WeaponM4A1Fire,
                 sndPos,
                 1.0f,
                 1.0f,
@@ -1080,7 +1080,7 @@ void ClientApp::Render(float renderAlpha, float dt) noexcept {
         float baseYaw   = -1.0f;
         float baseRoll  = -2.0f;
 
-        if (m_currentWeapon.weaponId == simulation::WeaponId::Vandal) {
+        if (m_currentWeapon.weaponId == simulation::WeaponId::M4A1) {
             restX = 0.165f; restY = -0.155f; restZ = -0.280f;
             basePitch = -1.5f; baseYaw = -1.0f; baseRoll = -2.0f;
         } else if (m_currentWeapon.weaponId == simulation::WeaponId::AK12) {

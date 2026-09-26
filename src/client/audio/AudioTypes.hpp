@@ -16,8 +16,8 @@ namespace client::audio {
 // -----------------------------------------------------------------------------
 enum class SoundId : uint32_t {
     None = 0,
-    WeaponVandalFire,
-    WeaponPhantomFire,
+    WeaponM4A1Fire,
+    WeaponAK12Fire,
     Gunshot22LR,
     Gunshot556,
     Gunshot762x39,
