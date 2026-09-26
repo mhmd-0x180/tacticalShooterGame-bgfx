@@ -72,6 +72,7 @@ private:
     void ToggleBorderless() noexcept;
     void NextWeaponSound() noexcept;
     void PrevWeaponSound() noexcept;
+    void SelectWeapon(uint32_t weaponId) noexcept;
 
     enum class WindowMode {
         Windowed = 0,
@@ -111,6 +112,7 @@ private:
     uint32_t                            m_characterModelHandle{0};
     float                               m_characterScale{1.0f};
     uint32_t                            m_weaponModelHandle{0};
+    std::array<uint32_t, 5>             m_weaponModels{0, 0, 0, 0, 0}; // Indexed by WeaponId (1: Vandal, 2: AK12, 3: Deagle, 4: Korth)
 
     renderer::DirectionalLight          m_dirLight{
         renderer::Vec3{0.45f, -0.65f, 0.75f}, // Vector pointing towards Sun (Z-Up world space)

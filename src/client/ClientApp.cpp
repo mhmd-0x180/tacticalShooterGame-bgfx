@@ -283,19 +283,54 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
         LOG_WARN(core::LogCategory::Resource, "ClientApp: Map file 'new_dust2.glb' not found");
     }
 
-    // 6b. Load First-Person Weapon Model (desert-eagle.glb / korth.glb)
-    std::string gunPath = resolveAssetPath("desert-eagle.glb");
-    if (gunPath.empty()) gunPath = resolveAssetPath("korth.glb");
-    if (!gunPath.empty()) {
-        core::LoadedModel gunModel;
-        if (core::LoadGlb(gunPath, gunModel)) {
-            m_weaponModelHandle = m_bgfxRenderer.UploadModel(gunModel);
-            LOG_INFO(core::LogCategory::Resource, "ClientApp: Loaded weapon model '{}'", gunPath);
+    // 6b. Load All First-Person Weapon Models (vandal.glb, ak12.glb, desert-eagle.glb, korth.glb)
+    const struct WeaponModelEntry {
+        uint32_t weaponId;
+        const char* filename;
+        const char* name;
+    } weaponModelEntries[] = {
+        { simulation::WeaponId::Vandal,      "vandal.glb",       "Vandal Rifle" },
+        { simulation::WeaponId::AK12,        "ak12.glb",         "AK-12 Tactical" },
+        { simulation::WeaponId::DesertEagle, "desert-eagle.glb", "Desert Eagle" },
+        { simulation::WeaponId::Korth,       "korth.glb",        "Korth Revolver" }
+    };
+
+    for (const auto& entry : weaponModelEntries) {
+        std::string weaponPath = resolveAssetPath(entry.filename);
+        if (weaponPath.empty()) {
+            // Also check under guns/ subdirectory
+            weaponPath = resolveAssetPath(std::string("guns/") + entry.filename);
+        }
+        if (!weaponPath.empty()) {
+            core::LoadedModel gunModel;
+            if (core::LoadGlb(weaponPath, gunModel)) {
+                const uint32_t handle = m_bgfxRenderer.UploadModel(gunModel);
+                if (entry.weaponId < m_weaponModels.size()) {
+                    m_weaponModels[entry.weaponId] = handle;
+                }
+                LOG_INFO(core::LogCategory::Resource, "ClientApp: Loaded weapon model '{}' for {} (Handle: {})",
+                         weaponPath, entry.name, handle);
+            }
+        } else {
+            LOG_WARN(core::LogCategory::Resource, "ClientApp: Weapon model '{}' not found in search paths", entry.filename);
+        }
+    }
+
+    // Default equipped active weapon model (Vandal)
+    m_weaponModelHandle = m_weaponModels[simulation::WeaponId::Vandal];
+    if (m_weaponModelHandle == 0) {
+        // Fallback to whichever weapon model successfully loaded
+        for (size_t i = 1; i < m_weaponModels.size(); ++i) {
+            if (m_weaponModels[i] != 0) {
+                m_weaponModelHandle = m_weaponModels[i];
+                break;
+            }
         }
     }
 
     // 6c. Load Character Model (character.glb)
     std::string charPath = resolveAssetPath("character.glb");
+    if (charPath.empty()) charPath = resolveAssetPath("characters/character.glb");
     if (!charPath.empty()) {
         core::LoadedModel charModel;
         if (core::LoadGlb(charPath, charModel)) {
@@ -386,6 +421,9 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
             m_telemetryHUD.Initialize(m_rmlContext, "assets/ui/perf_metrics.rml");
             m_consoleOverlay.Init(m_rmlContext, m_window, "assets/ui/console.rml");
             m_menuSystem.Init(m_rmlContext, m_window);
+            m_menuSystem.SetWeaponSelectCallback([this](uint32_t weaponId) {
+                SelectWeapon(weaponId);
+            });
             m_hudOverlay.Init(m_rmlContext, "assets/ui/hud.rml");
         }
     }
@@ -477,8 +515,14 @@ void ClientApp::ProcessInput(float dt) noexcept {
                 ToggleBorderless();
             } else if (ev.key.key == SDLK_RIGHT || ev.key.key == SDLK_UP) {
                 NextWeaponSound();
-            } else if (ev.key.key == SDLK_LEFT || ev.key.key == SDLK_DOWN) {
-                PrevWeaponSound();
+            } else if (ev.key.key == SDLK_1) {
+                SelectWeapon(simulation::WeaponId::Vandal);
+            } else if (ev.key.key == SDLK_2) {
+                SelectWeapon(simulation::WeaponId::AK12);
+            } else if (ev.key.key == SDLK_3) {
+                SelectWeapon(simulation::WeaponId::DesertEagle);
+            } else if (ev.key.key == SDLK_4) {
+                SelectWeapon(simulation::WeaponId::Korth);
             }
         }
 
@@ -527,11 +571,12 @@ void ClientApp::UpdateSimulation(float frameTime) noexcept {
         } else {
             m_currentCmd.clientTick = m_clientTick;
         }
-        m_currentCmd.pitch          = m_cameraPitch;
-        m_currentCmd.yaw            = m_cameraYaw;
-        m_currentCmd.buttons        = buttons;
-        m_currentCmd.moveForward    = static_cast<int8_t>(std::clamp(moveFwd, -127.0f, 127.0f));
-        m_currentCmd.moveRight      = static_cast<int8_t>(std::clamp(moveRight, -127.0f, 127.0f));
+        m_currentCmd.pitch            = m_cameraPitch;
+        m_currentCmd.yaw              = m_cameraYaw;
+        m_currentCmd.buttons          = buttons;
+        m_currentCmd.moveForward      = static_cast<int8_t>(std::clamp(moveFwd, -127.0f, 127.0f));
+        m_currentCmd.moveRight        = static_cast<int8_t>(std::clamp(moveRight, -127.0f, 127.0f));
+        m_currentCmd.selectedWeaponId = static_cast<uint8_t>(m_currentWeapon.weaponId);
         if (m_freeCamMode) {
             // Free Fly Mode: 6-DOF fly camera along look direction, no gravity or collision
             constexpr float DEG2RAD_SIM = 3.14159265358979323846f / 180.0f;
@@ -1013,26 +1058,38 @@ void ClientApp::Render(float renderAlpha, float dt) noexcept {
         constexpr float VM_DEG2RAD = 3.14159265358979323846f / 180.0f;
         constexpr float vmFovRad = 60.0f * VM_DEG2RAD;
 
-        // Base rest offset in camera view-space: right = +X, up = +Y, forward = -Z
-        // Positioned lower and slightly more forward to frame barrel, slide, and rear sights naturally
-        constexpr float REST_X =  0.180f;
-        constexpr float REST_Y = -0.165f;
-        constexpr float REST_Z = -0.320f;
+        // Per-weapon viewmodel framing in camera view-space: right = +X, up = +Y, forward = -Z
+        float restX = 0.180f;
+        float restY = -0.165f;
+        float restZ = -0.320f;
+        float basePitch = -1.5f;
+        float baseYaw   = -2.0f;
+        float baseRoll  = -1.5f;
 
-        const float totalTransX = REST_X + m_vmSway.x + m_vmBob.x + m_vmRecoilKick.x;
-        const float totalTransY = REST_Y + m_vmSway.y + m_vmBob.y + m_vmRecoilKick.y;
-        const float totalTransZ = REST_Z - m_vmRecoilKick.z; // Kick back toward player (-Z in view space)
+        if (m_currentWeapon.weaponId == simulation::WeaponId::Vandal) {
+            restX = 0.160f; restY = -0.155f; restZ = -0.300f;
+            basePitch = -1.0f; baseYaw = -1.0f; baseRoll = -1.0f;
+        } else if (m_currentWeapon.weaponId == simulation::WeaponId::AK12) {
+            restX = 0.165f; restY = -0.155f; restZ = -0.300f;
+            basePitch = -1.0f; baseYaw = -1.0f; baseRoll = -1.0f;
+        } else if (m_currentWeapon.weaponId == simulation::WeaponId::DesertEagle) {
+            restX = 0.170f; restY = -0.165f; restZ = -0.320f;
+            basePitch = -1.5f; baseYaw = -2.0f; baseRoll = -1.5f;
+        } else if (m_currentWeapon.weaponId == simulation::WeaponId::Korth) {
+            restX = 0.165f; restY = -0.160f; restZ = -0.310f;
+            basePitch = -1.2f; baseYaw = -1.5f; baseRoll = -1.2f;
+        }
+
+        const float totalTransX = restX + m_vmSway.x + m_vmBob.x + m_vmRecoilKick.x;
+        const float totalTransY = restY + m_vmSway.y + m_vmBob.y + m_vmRecoilKick.y;
+        const float totalTransZ = restZ - m_vmRecoilKick.z; // Kick back toward player (-Z in view space)
 
         float transMtx[16];
         ComputeTranslation4x4(totalTransX, totalTransY, totalTransZ, transMtx);
 
-        // Angular Rotation: Natural pistol stance (slight pitch forward/down, subtle inward cant)
-        constexpr float BASE_PITCH = -1.5f;
-        constexpr float BASE_YAW   = -2.0f;
-        constexpr float BASE_ROLL  = -1.5f;
-        const float totalPitchDeg = BASE_PITCH + (m_vmSway.y * 3.0f) + (m_vmRecoilKick.y * 40.0f);
-        const float totalYawDeg   = BASE_YAW   + (m_vmSway.x * 3.0f) + (m_vmRecoilKick.x * 40.0f);
-        const float totalRollDeg  = BASE_ROLL  - (m_vmSway.x * 4.0f);
+        const float totalPitchDeg = basePitch + (m_vmSway.y * 3.0f) + (m_vmRecoilKick.y * 40.0f);
+        const float totalYawDeg   = baseYaw   + (m_vmSway.x * 3.0f) + (m_vmRecoilKick.x * 40.0f);
+        const float totalRollDeg  = baseRoll  - (m_vmSway.x * 4.0f);
 
         float rotMtx[16];
         ComputeRotationYPR4x4(totalPitchDeg, totalYawDeg, totalRollDeg, rotMtx);
@@ -1244,6 +1301,29 @@ void ClientApp::PrevWeaponSound() noexcept {
               << m_availableSounds.size() << "] " << sound.name << std::endl;
 }
 
+void ClientApp::SelectWeapon(uint32_t weaponId) noexcept {
+    const simulation::WeaponDef* def = simulation::FindWeaponDefById(weaponId);
+    if (!def) return;
+
+    m_currentWeapon = *def;
+
+    // Switch active viewmodel mesh handle
+    if (weaponId < m_weaponModels.size() && m_weaponModels[weaponId] != 0) {
+        m_weaponModelHandle = m_weaponModels[weaponId];
+    }
+
+    // Reset and re-initialize weapon feedback with full mag and fresh state
+    const simulation::WeaponState newState = simulation::CreateInitialWeaponState(m_currentWeapon);
+    m_weaponFeedback.Initialize(newState);
+
+    // Update Buy Menu UI active selection state
+    m_menuSystem.SetSelectedWeaponId(weaponId);
+
+    std::cout << "[ClientApp] Equipped Weapon: " << m_currentWeapon.name.data()
+              << " (Mag: " << m_currentWeapon.magazineSize << ", Auto: "
+              << (m_currentWeapon.isAutomatic ? "YES" : "NO") << ")" << std::endl;
+}
+
 void ClientApp::Run() noexcept {
     using Clock = std::chrono::steady_clock;
     m_telemetryCollector.SetFpsLimit(m_fpsLimit);
@@ -1330,7 +1410,7 @@ void ClientApp::Run() noexcept {
             }
             m_menuSystem.Update();
             m_hudOverlay.SetConsoleOpen(m_consoleOverlay.IsOpen() || m_menuSystem.IsOpen());
-            m_hudOverlay.UpdateHud(m_currentState, m_weaponFeedback.GetLocalState());
+            m_hudOverlay.UpdateHud(m_currentState, m_weaponFeedback.GetLocalState(), m_currentWeapon);
         }
 
         if (m_rmlContext) {

@@ -1,4 +1,5 @@
 #include "InputManager.hpp"
+#include "simulation/WeaponSystem.hpp"
 #include <iostream>
 #include <cmath>
 #include <algorithm>
@@ -120,18 +121,16 @@ simulation::UserCommand InputManager::GenerateUserCommand(uint32_t currentTick) 
         buttons |= simulation::ButtonFlags::SECONDARY;
     }
 
-    // 4. Construct compact 16-byte UserCommand
-    constexpr float DEG2INT16 = 32767.0f / 180.0f;
-
+    // 4. Construct compact UserCommand
     simulation::UserCommand cmd;
-    cmd.sequenceNumber = ++m_sequenceNumber;
-    cmd.clientTick     = currentTick;
-    cmd.pitch          = static_cast<int16_t>(std::round(m_pitch * DEG2INT16));
-    cmd.yaw            = static_cast<int16_t>(std::round(m_yaw * DEG2INT16));
-    cmd.buttons        = buttons;
-    cmd.moveForward    = static_cast<int8_t>(std::clamp(moveFwd, -127, 127));
-    cmd.moveRight      = static_cast<int8_t>(std::clamp(moveRight, -127, 127));
-    cmd._padding       = 0;
+    cmd.sequenceNumber   = ++m_sequenceNumber;
+    cmd.clientTick       = currentTick;
+    cmd.pitch            = m_pitch;
+    cmd.yaw              = m_yaw;
+    cmd.buttons          = buttons;
+    cmd.moveForward      = static_cast<int8_t>(std::clamp(moveFwd, -127, 127));
+    cmd.moveRight        = static_cast<int8_t>(std::clamp(moveRight, -127, 127));
+    cmd.selectedWeaponId = static_cast<uint8_t>(simulation::WeaponId::Vandal);
 
     return cmd;
 }

@@ -10,9 +10,9 @@ namespace simulation {
 // Total cumulative pitch calibrated to ~6-9 degrees, with natural rise, lateral sway, and settle.
 // -----------------------------------------------------------------------------
 
-// Tactical Assault Rifle: 25-round pattern
+// Vandal Tactical Assault Rifle: 25-round pattern
 // Full tactical climb to ~6.4 degrees total pitch, wide lateral S-curve sway, and ceiling loop
-const std::array<RecoilShot, RIFLE_RECOIL_COUNT> G_RIFLE_RECOIL_TABLE = {{
+const std::array<RecoilShot, VANDAL_RECOIL_COUNT> G_VANDAL_RECOIL_TABLE = {{
     // --- Climb phase: shots 1-11 (full tactical climb to ~6.4 degrees) ---
     { 0.70f,  0.00f }, // Shot 1
     { 0.95f, -0.05f }, // Shot 2
@@ -42,31 +42,64 @@ const std::array<RecoilShot, RIFLE_RECOIL_COUNT> G_RIFLE_RECOIL_TABLE = {{
     { -0.17f, -0.40f }  // Shot 25: (sum of pitch: 0.00f)
 }};
 
-// Phantom Carbine: 20-round pattern
-// Snappy initial climb to ~5.3 degrees with heavy lateral whip
-const std::array<RecoilShot, MARKSMAN_RECOIL_COUNT> G_MARKSMAN_RECOIL_TABLE = {{
-    // --- Climb phase: shots 1-10 (climb to ~5.3 degrees) ---
-    { 0.60f,  0.00f }, // Shot 1
-    { 0.80f,  0.05f }, // Shot 2
-    { 0.95f,  0.10f }, // Shot 3
-    { 0.90f,  0.18f }, // Shot 4
-    { 0.75f,  0.32f }, // Shot 5
-    { 0.55f,  0.48f }, // Shot 6
-    { 0.35f,  0.62f }, // Shot 7
-    { 0.20f,  0.65f }, // Shot 8
-    { 0.10f,  0.50f }, // Shot 9
-    { 0.05f,  0.25f }, // Shot 10: ceiling reached (~5.25 deg)
-    // --- Ceiling / loop phase: shots 11-20 (net zero pitch sum across loop) ---
-    {  0.08f, -0.20f }, // Shot 11
-    { -0.04f, -0.55f }, // Shot 12
-    {  0.06f, -0.70f }, // Shot 13: left apex
-    { -0.05f, -0.45f }, // Shot 14
-    {  0.05f, -0.15f }, // Shot 15: center transition
-    { -0.06f,  0.20f }, // Shot 16
-    {  0.07f,  0.55f }, // Shot 17: right apex
-    { -0.04f,  0.65f }, // Shot 18
-    {  0.05f,  0.30f }, // Shot 19
-    { -0.12f, -0.05f }  // Shot 20: (sum of pitch: 0.00f)
+// AK-12 Assault Rifle: 30-round pattern
+// Snappy initial climb to ~5.8 degrees with tight controllable spray
+const std::array<RecoilShot, AK12_RECOIL_COUNT> G_AK12_RECOIL_TABLE = {{
+    // --- Climb phase: shots 1-12 ---
+    { 0.55f,  0.00f }, // Shot 1
+    { 0.75f,  0.04f }, // Shot 2
+    { 0.90f,  0.08f }, // Shot 3
+    { 0.85f,  0.15f }, // Shot 4
+    { 0.70f,  0.28f }, // Shot 5
+    { 0.55f,  0.42f }, // Shot 6
+    { 0.40f,  0.55f }, // Shot 7
+    { 0.30f,  0.60f }, // Shot 8
+    { 0.20f,  0.52f }, // Shot 9
+    { 0.12f,  0.35f }, // Shot 10
+    { 0.08f,  0.18f }, // Shot 11
+    { 0.04f,  0.00f }, // Shot 12: ceiling reached
+    // --- Ceiling / loop phase: shots 13-30 ---
+    {  0.06f, -0.18f }, // Shot 13
+    { -0.03f, -0.40f }, // Shot 14
+    {  0.05f, -0.60f }, // Shot 15
+    { -0.04f, -0.50f }, // Shot 16
+    {  0.04f, -0.25f }, // Shot 17
+    { -0.05f,  0.05f }, // Shot 18
+    {  0.06f,  0.35f }, // Shot 19
+    { -0.03f,  0.58f }, // Shot 20
+    {  0.04f,  0.62f }, // Shot 21
+    { -0.04f,  0.45f }, // Shot 22
+    {  0.05f,  0.20f }, // Shot 23
+    { -0.05f, -0.05f }, // Shot 24
+    {  0.04f, -0.30f }, // Shot 25
+    { -0.03f, -0.50f }, // Shot 26
+    {  0.04f, -0.35f }, // Shot 27
+    { -0.04f,  0.00f }, // Shot 28
+    {  0.05f,  0.30f }, // Shot 29
+    { -0.11f, -0.05f }  // Shot 30
+}};
+
+// Desert Eagle Heavy Handgun: 7-round pattern
+// High visual vertical kick per shot (2.4 deg), snappy single-fire profile
+const std::array<RecoilShot, DEAGLE_RECOIL_COUNT> G_DEAGLE_RECOIL_TABLE = {{
+    { 2.20f,  0.00f }, // Shot 1
+    { 2.50f,  0.15f }, // Shot 2
+    { 2.70f, -0.20f }, // Shot 3
+    { 2.80f,  0.30f }, // Shot 4
+    { 2.90f, -0.35f }, // Shot 5
+    { 3.00f,  0.40f }, // Shot 6
+    { 3.10f, -0.10f }  // Shot 7
+}};
+
+// Korth Precision Revolver: 6-round pattern
+// Clean vertical kick with minimal horizontal drift
+const std::array<RecoilShot, KORTH_RECOIL_COUNT> G_KORTH_RECOIL_TABLE = {{
+    { 2.60f,  0.00f }, // Shot 1
+    { 2.90f,  0.08f }, // Shot 2
+    { 3.10f, -0.10f }, // Shot 3
+    { 3.20f,  0.12f }, // Shot 4
+    { 3.30f, -0.15f }, // Shot 5
+    { 3.40f,  0.05f }  // Shot 6
 }};
 
 namespace {

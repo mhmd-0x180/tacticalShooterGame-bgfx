@@ -171,9 +171,15 @@ simulation::FireResult WeaponFeedback::PredictTick(
         }
 
         // First-Person Gunshot Audio: Direct 2D stereo (centered, zero spatial lag while moving)
-        const auto defaultSound = (def.weaponId == simulation::WeaponId::Phantom)
-            ? audio::SoundId::WeaponPhantomFire
-            : audio::SoundId::WeaponVandalFire;
+        audio::SoundId defaultSound = audio::SoundId::WeaponVandalFire;
+        if (def.weaponId == simulation::WeaponId::AK12) {
+            defaultSound = audio::SoundId::WeaponPhantomFire;
+        } else if (def.weaponId == simulation::WeaponId::DesertEagle) {
+            defaultSound = audio::SoundId::Gunshot556;
+        } else if (def.weaponId == simulation::WeaponId::Korth) {
+            defaultSound = audio::SoundId::Gunshot762x54r;
+        }
+
         const auto soundToPlay = (m_customFireSound != audio::SoundId::None)
             ? m_customFireSound
             : defaultSound;

@@ -31,7 +31,14 @@
 #include <string>
 #include <unordered_map>
 
+#include <functional>
+
 namespace client {
+
+/// Fully functional data model for the Buy Menu tab
+struct BuyTabModel {
+    int selectedWeaponId{1};
+};
 
 /// Fully functional data model bound to ConsoleVariables.hpp CVars for the Debug tab
 struct DebugTabModel {
@@ -66,6 +73,8 @@ struct AudioTabModel {
 
 class MenuSystem {
 public:
+    using WeaponSelectCallback = std::function<void(uint32_t weaponId)>;
+
     MenuSystem() noexcept = default;
     ~MenuSystem() noexcept;
 
@@ -80,20 +89,40 @@ public:
     /// Window association (if not passed during Init)
     void SetWindow(SDL_Window* window) noexcept { m_window = window; }
 
+    /// Register callback for when player purchases / equips weapon in buy menu
+    void SetWeaponSelectCallback(WeaponSelectCallback cb) noexcept { m_weaponSelectCb = std::move(cb); }
+
     /// State queries
-    [[nodiscard]] bool IsOpen() const noexcept { return m_open; }
+    [[nodiscard]] bool IsOpen() const noexcept { return m_settingsOpen || m_buyOpen; }
+    [[nodiscard]] bool IsSettingsOpen() const noexcept { return m_settingsOpen; }
+    [[nodiscard]] bool IsBuyMenuOpen() const noexcept { return m_buyOpen; }
     [[nodiscard]] bool ShouldQuit() const noexcept { return m_quitRequested; }
 
-    /// Visibility controls
-    void Show() noexcept;
-    void Hide() noexcept;
-    void Toggle() noexcept;
+    /// Settings Menu Visibility (ESC key)
+    void ShowSettings() noexcept;
+    void HideSettings() noexcept;
+    void ToggleSettings() noexcept;
 
-    /// Tab management
+    /// Buy Menu Visibility (B key)
+    void ShowBuyMenu() noexcept;
+    void HideBuyMenu() noexcept;
+    void ToggleBuyMenu() noexcept;
+
+    /// Legacy / convenience aliases
+    void Show() noexcept { ShowSettings(); }
+    void Hide() noexcept { HideAll(); }
+    void Toggle() noexcept { ToggleSettings(); }
+    void OpenBuyMenu() noexcept { ShowBuyMenu(); }
+    void HideAll() noexcept;
+
+    /// Tab management (Settings menu)
     void SetTab(const std::string& tabName) noexcept;
     [[nodiscard]] const std::string& GetCurrentTab() const noexcept { return m_currentTab; }
 
-    /// Route SDL3 events; returns true if event was consumed (menu is open or ESC toggled)
+    /// Sync active weapon id in UI
+    void SetSelectedWeaponId(uint32_t weaponId) noexcept;
+
+    /// Route SDL3 events; returns true if event was consumed (menu is open or ESC/B toggled)
     [[nodiscard]] bool ProcessEvent(const SDL_Event& event) noexcept;
 
     /// Per-frame update: conditional on menu being open, syncs models only when active
@@ -118,14 +147,19 @@ private:
     Rml::DataModelHandle                m_dataModelHandle;
 
     Rml::ElementDocument*               m_shellDoc{nullptr};
+    Rml::ElementDocument*               m_buyDoc{nullptr};
     std::unordered_map<std::string, Rml::ElementDocument*> m_tabDocs;
 
-    std::string                         m_currentTab{"debug"};
-    bool                                m_open{false};
+    std::string                         m_currentTab{"video"};
+    bool                                m_settingsOpen{false};
+    bool                                m_buyOpen{false};
     bool                                m_quitRequested{false};
 
+    BuyTabModel                         m_buyModel{};
     DebugTabModel                       m_debugModel{};
     AudioTabModel                       m_audioModel{};
+
+    WeaponSelectCallback                m_weaponSelectCb{};
 };
 
 } // namespace client

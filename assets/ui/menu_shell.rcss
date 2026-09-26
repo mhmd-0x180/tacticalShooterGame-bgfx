@@ -109,6 +109,18 @@ span {
     border-left-color: #00e5ff;
 }
 
+.nav-btn-buy:hover {
+    background-color: #10b98114;
+    color: #10b981;
+    border-left-color: #10b98180;
+}
+
+.nav-btn-buy.active {
+    background-color: #10b98124;
+    color: #10b981;
+    border-left-color: #10b981;
+}
+
 .nav-btn-debug:hover {
     background-color: #f59e0b14;
     color: #f59e0b;

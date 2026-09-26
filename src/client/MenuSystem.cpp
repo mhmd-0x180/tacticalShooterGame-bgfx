@@ -189,6 +189,11 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
         debugHandle.RegisterMember("fakeLoss", &DebugTabModel::fakeLoss);
     }
 
+    // Register BuyTabModel struct members
+    if (auto buyHandle = constructor.RegisterStruct<BuyTabModel>()) {
+        buyHandle.RegisterMember("selectedWeaponId", &BuyTabModel::selectedWeaponId);
+    }
+
     // Register AudioTabModel struct members
     if (auto audioHandle = constructor.RegisterStruct<AudioTabModel>()) {
         audioHandle.RegisterMember("masterVolume", &AudioTabModel::masterVolume);
@@ -206,6 +211,7 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
     }
 
     // Bind models and current_tab variable
+    constructor.Bind("buy", &m_buyModel);
     constructor.Bind("debug", &m_debugModel);
     constructor.Bind("audio", &m_audioModel);
     constructor.Bind("current_tab", &m_currentTab);
@@ -218,6 +224,27 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
             const Rml::String tabName = args[0].Get<Rml::String>();
             SetTab(tabName);
         }
+    });
+
+    constructor.BindEventCallback("select_weapon", [this]([[maybe_unused]] Rml::DataModelHandle model,
+                                                          [[maybe_unused]] Rml::Event& ev,
+                                                          const Rml::VariantList& args) {
+        if (!args.empty()) {
+            const int weaponId = args[0].Get<int>();
+            m_buyModel.selectedWeaponId = weaponId;
+            if (m_dataModelHandle) {
+                m_dataModelHandle.DirtyVariable("buy");
+            }
+            if (m_weaponSelectCb) {
+                m_weaponSelectCb(static_cast<uint32_t>(weaponId));
+            }
+        }
+    });
+
+    constructor.BindEventCallback("close_buy_menu", [this]([[maybe_unused]] Rml::DataModelHandle model,
+                                                           [[maybe_unused]] Rml::Event& ev,
+                                                           [[maybe_unused]] const Rml::VariantList& args) {
+        HideBuyMenu();
     });
 
     constructor.BindEventCallback("quit_game", [this]([[maybe_unused]] Rml::DataModelHandle model,
@@ -240,14 +267,22 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
 
     m_dataModelHandle = constructor.GetModelHandle();
 
-    // 2. Load the shell document
+    // 2. Load the Settings shell document
     m_shellDoc = LoadDocumentWithFallbacks("assets/ui/menu_shell.rml");
     if (!m_shellDoc) {
         LOG_ERROR(core::LogCategory::Render, "[MenuSystem] Critical: Failed to load menu_shell.rml.");
         return false;
     }
 
-    // 3. Load all 6 per-tab partial documents once at initialization
+    // 3. Load standalone Buy Menu document
+    m_buyDoc = LoadDocumentWithFallbacks("assets/ui/buy_menu.rml");
+    if (!m_buyDoc) {
+        LOG_WARN(core::LogCategory::Render, "[MenuSystem] Failed to load buy_menu.rml.");
+    } else {
+        m_buyDoc->Hide();
+    }
+
+    // 4. Load all 6 settings tab partial documents once at initialization
     const std::pair<std::string, std::string> tabDescriptors[] = {
         {"video",     "assets/ui/menu_video.rml"},
         {"audio",     "assets/ui/menu_audio.rml"},
@@ -267,17 +302,18 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
         }
     }
 
-    // 4. Initial state: hidden
+    // 5. Initial state: hidden
     m_shellDoc->Hide();
-    m_open = false;
-    m_currentTab = "debug";
+    m_settingsOpen = false;
+    m_buyOpen = false;
+    m_currentTab = "video";
 
-    LOG_INFO(core::LogCategory::Render, "[MenuSystem] Initialized with 6 tab partials.");
+    LOG_INFO(core::LogCategory::Render, "[MenuSystem] Initialized standalone buy menu and settings shell.");
     return true;
 }
 
 void MenuSystem::Shutdown() noexcept {
-    if (m_open && m_window) {
+    if (IsOpen() && m_window) {
         SDL_SetWindowRelativeMouseMode(m_window, true);
         SDL_HideCursor();
     }
@@ -289,12 +325,18 @@ void MenuSystem::Shutdown() noexcept {
     }
     m_tabDocs.clear();
 
+    if (m_buyDoc) {
+        m_buyDoc->Close();
+        m_buyDoc = nullptr;
+    }
+
     if (m_shellDoc) {
         m_shellDoc->Close();
         m_shellDoc = nullptr;
     }
 
-    m_open = false;
+    m_settingsOpen = false;
+    m_buyOpen = false;
     m_context = nullptr;
     m_window = nullptr;
 }
@@ -303,10 +345,16 @@ void MenuSystem::Shutdown() noexcept {
 // Visibility & Tab Switching
 // ─────────────────────────────────────────────────────────────────────────────
 
-void MenuSystem::Show() noexcept {
-    if (!m_shellDoc || m_open) return;
+void MenuSystem::ShowSettings() noexcept {
+    if (!m_shellDoc || m_settingsOpen) return;
 
-    m_open = true;
+    // If buy menu is open, close it first
+    if (m_buyOpen && m_buyDoc) {
+        m_buyDoc->Hide();
+        m_buyOpen = false;
+    }
+
+    m_settingsOpen = true;
 
     // Release mouse capture for interactive UI navigation
     if (m_window) {
@@ -323,13 +371,13 @@ void MenuSystem::Show() noexcept {
         SyncAudioModelFromCVars();
     }
 
-    LOG_INFO(core::LogCategory::Render, "[MenuSystem] Opened menu shell.");
+    LOG_INFO(core::LogCategory::Render, "[MenuSystem] Opened tactical settings menu.");
 }
 
-void MenuSystem::Hide() noexcept {
-    if (!m_open) return;
+void MenuSystem::HideSettings() noexcept {
+    if (!m_settingsOpen) return;
 
-    m_open = false;
+    m_settingsOpen = false;
 
     if (m_shellDoc) {
         m_shellDoc->Hide();
@@ -341,21 +389,72 @@ void MenuSystem::Hide() noexcept {
         }
     }
 
-    // Re-lock mouse relative mode for gameplay
-    if (m_window) {
+    // Re-lock mouse relative mode for gameplay if buy menu is also closed
+    if (!m_buyOpen && m_window) {
         SDL_SetWindowRelativeMouseMode(m_window, true);
         SDL_HideCursor();
     }
 
-    LOG_INFO(core::LogCategory::Render, "[MenuSystem] Closed menu shell.");
+    LOG_INFO(core::LogCategory::Render, "[MenuSystem] Closed settings menu.");
 }
 
-void MenuSystem::Toggle() noexcept {
-    if (m_open) {
-        Hide();
+void MenuSystem::ToggleSettings() noexcept {
+    if (m_settingsOpen) {
+        HideSettings();
     } else {
-        Show();
+        ShowSettings();
     }
+}
+
+void MenuSystem::ShowBuyMenu() noexcept {
+    if (!m_buyDoc || m_buyOpen) return;
+
+    // If settings is open, close it first
+    if (m_settingsOpen) {
+        HideSettings();
+    }
+
+    m_buyOpen = true;
+
+    // Release mouse capture for interactive UI navigation
+    if (m_window) {
+        SDL_SetWindowRelativeMouseMode(m_window, false);
+        SDL_ShowCursor();
+    }
+
+    m_buyDoc->Show(Rml::ModalFlag::None, Rml::FocusFlag::Document);
+    LOG_INFO(core::LogCategory::Render, "[MenuSystem] Opened standalone buy menu.");
+}
+
+void MenuSystem::HideBuyMenu() noexcept {
+    if (!m_buyOpen) return;
+
+    m_buyOpen = false;
+
+    if (m_buyDoc) {
+        m_buyDoc->Hide();
+    }
+
+    // Re-lock mouse relative mode for gameplay if settings menu is also closed
+    if (!m_settingsOpen && m_window) {
+        SDL_SetWindowRelativeMouseMode(m_window, true);
+        SDL_HideCursor();
+    }
+
+    LOG_INFO(core::LogCategory::Render, "[MenuSystem] Closed buy menu.");
+}
+
+void MenuSystem::ToggleBuyMenu() noexcept {
+    if (m_buyOpen) {
+        HideBuyMenu();
+    } else {
+        ShowBuyMenu();
+    }
+}
+
+void MenuSystem::HideAll() noexcept {
+    HideSettings();
+    HideBuyMenu();
 }
 
 void MenuSystem::SetTab(const std::string& tabName) noexcept {
@@ -365,7 +464,7 @@ void MenuSystem::SetTab(const std::string& tabName) noexcept {
         m_dataModelHandle.DirtyVariable("current_tab");
     }
 
-    if (!m_open) return;
+    if (!m_settingsOpen) return;
 
     for (auto& [name, doc] : m_tabDocs) {
         if (!doc) continue;
@@ -383,21 +482,39 @@ void MenuSystem::SetTab(const std::string& tabName) noexcept {
     }
 }
 
+void MenuSystem::SetSelectedWeaponId(uint32_t weaponId) noexcept {
+    m_buyModel.selectedWeaponId = static_cast<int>(weaponId);
+    if (m_dataModelHandle) {
+        m_dataModelHandle.DirtyVariable("buy");
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // SDL3 Event Routing
 // ─────────────────────────────────────────────────────────────────────────────
 
 bool MenuSystem::ProcessEvent(const SDL_Event& event) noexcept {
-    // 1. ESC key toggles the menu open/closed
+    // 1. Key bindings: ESC closes open modal or opens Settings; B toggles Buy Menu
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
         if (event.key.key == SDLK_ESCAPE) {
-            Toggle();
-            return true; // Consumed: prevent immediate game termination or gameplay firing
+            if (m_buyOpen) {
+                HideBuyMenu();
+                return true;
+            }
+            ToggleSettings();
+            return true;
+        }
+        if (event.key.key == SDLK_B) {
+            if (m_settingsOpen) {
+                HideSettings();
+            }
+            ToggleBuyMenu();
+            return true;
         }
     }
 
-    // If menu is closed, pass all events through to gameplay input
-    if (!m_open || !m_context) {
+    // If both menus are closed, pass all events through to gameplay input
+    if (!IsOpen() || !m_context) {
         return false;
     }
 

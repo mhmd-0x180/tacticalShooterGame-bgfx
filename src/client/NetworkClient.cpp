@@ -119,6 +119,7 @@ void NetworkClient::SendTickInput(const simulation::UserCommand& currentCmd) noe
         writer.WriteBits(cmd.buttons, 8);
         writer.WriteBits(static_cast<uint8_t>(cmd.moveForward), 8);
         writer.WriteBits(static_cast<uint8_t>(cmd.moveRight), 8);
+        writer.WriteBits(cmd.selectedWeaponId, 8);
     }
     writer.WriteAlign();
 

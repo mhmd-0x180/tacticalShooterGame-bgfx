@@ -28,8 +28,8 @@
 
         <!-- Bottom Right: Ammo & Reloading Display -->
         <div id="ammo-panel">
-            <div class="panel-label">AMMO</div>
-            <div id="ammo-display">7 / 35</div>
+            <div id="weapon-name" class="panel-label">VANDAL RIFLE</div>
+            <div id="ammo-display">25 / 999999</div>
         </div>
     </div>
 </body>

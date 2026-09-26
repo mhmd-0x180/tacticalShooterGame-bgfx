@@ -286,13 +286,14 @@ void PollIncomingPackets() {
                 // Process up to 3 commands enclosed in the redundant packet
                 for (uint8_t c = 0; c < cmdCount && !reader.HasOverflowed(); ++c) {
                     simulation::UserCommand cmd{};
-                    cmd.sequenceNumber = reader.ReadBits(32);
-                    cmd.clientTick     = reader.ReadBits(32);
-                    cmd.pitch          = std::bit_cast<float>(reader.ReadBits(32));
-                    cmd.yaw            = std::bit_cast<float>(reader.ReadBits(32));
-                    cmd.buttons        = static_cast<uint8_t>(reader.ReadBits(8));
-                    cmd.moveForward    = static_cast<int8_t>(reader.ReadBits(8));
-                    cmd.moveRight      = static_cast<int8_t>(reader.ReadBits(8));
+                    cmd.sequenceNumber   = reader.ReadBits(32);
+                    cmd.clientTick       = reader.ReadBits(32);
+                    cmd.pitch            = std::bit_cast<float>(reader.ReadBits(32));
+                    cmd.yaw              = std::bit_cast<float>(reader.ReadBits(32));
+                    cmd.buttons          = static_cast<uint8_t>(reader.ReadBits(8));
+                    cmd.moveForward      = static_cast<int8_t>(reader.ReadBits(8));
+                    cmd.moveRight        = static_cast<int8_t>(reader.ReadBits(8));
+                    cmd.selectedWeaponId = static_cast<uint8_t>(reader.ReadBits(8));
 
                     // Enqueue commands strictly in ascending sequence order
                     if (cmd.sequenceNumber > targetClient->lastReceivedSeq) {
@@ -459,10 +460,19 @@ void ExecuteTick(uint32_t currentTick) {
                     simulation::TICK_DELTA
                 );
 
+                const uint32_t activeWeaponId = (cmd.selectedWeaponId != 0) ? cmd.selectedWeaponId : simulation::WeaponId::Vandal;
+                const simulation::WeaponDef* weaponDefPtr = simulation::FindWeaponDefById(activeWeaponId);
+                const simulation::WeaponDef& weaponDef = weaponDefPtr ? *weaponDefPtr : simulation::G_WEAPON_VANDAL;
+
+                // If weapon switch occurred, initialize fresh weapon state for new weapon
+                if (client.weaponState.currentAmmoInMag > weaponDef.magazineSize) {
+                    client.weaponState = simulation::CreateInitialWeaponState(weaponDef);
+                }
+
                 // Authoritative Weapon Step: Pass cmd.clientTick to guarantee identical deterministic RNG spread & shot timings
                 const simulation::FireResult fire = simulation::StepWeapon(
                     client.weaponState,
-                    simulation::G_WEAPON_RIFLE,
+                    weaponDef,
                     cmd,
                     client.state,
                     cmd.clientTick
@@ -476,7 +486,7 @@ void ExecuteTick(uint32_t currentTick) {
 
                     const HitscanResult hitResult = ResolveHitscan(
                         fire,
-                        simulation::G_WEAPON_RIFLE,
+                        weaponDef,
                         static_cast<uint32_t>(i),
                         g_collisionWorld,
                         g_lagComp,
@@ -521,7 +531,7 @@ void ExecuteTick(uint32_t currentTick) {
                 simulation::ApplyRecoilRecovery(
                     client.state,
                     client.weaponState,
-                    simulation::G_WEAPON_RIFLE,
+                    weaponDef,
                     cmd.clientTick,
                     simulation::TICK_DELTA
                 );

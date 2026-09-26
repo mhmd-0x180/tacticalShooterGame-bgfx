@@ -37,6 +37,7 @@ bool HudOverlay::Init(Rml::Context* sharedContext, const std::string& rmlPath) n
     // Cache element pointers
     m_healthValEl   = m_document->GetElementById("health-value");
     m_ammoDisplayEl = m_document->GetElementById("ammo-display");
+    m_weaponNameEl  = m_document->GetElementById("weapon-name");
     m_crosshairEl   = m_document->GetElementById("crosshair");
     m_hitMarkerEl   = m_document->GetElementById("hit-marker");
 
@@ -45,6 +46,9 @@ bool HudOverlay::Init(Rml::Context* sharedContext, const std::string& rmlPath) n
     }
     if (!m_ammoDisplayEl) {
         LOG_WARN(core::LogCategory::Render, "[HudOverlay] #ammo-display element missing in hud.rml");
+    }
+    if (!m_weaponNameEl) {
+        LOG_WARN(core::LogCategory::Render, "[HudOverlay] #weapon-name element missing in hud.rml");
     }
     if (!m_crosshairEl) {
         LOG_WARN(core::LogCategory::Render, "[HudOverlay] #crosshair element missing in hud.rml");
@@ -63,6 +67,7 @@ bool HudOverlay::Init(Rml::Context* sharedContext, const std::string& rmlPath) n
     m_lastAmmoInMag     = -999;
     m_lastReserveAmmo   = -999;
     m_lastReloading     = false;
+    m_lastWeaponId      = 0;
 
     // Always visible during gameplay
     m_document->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
@@ -79,6 +84,7 @@ void HudOverlay::Shutdown() noexcept {
     }
     m_healthValEl   = nullptr;
     m_ammoDisplayEl = nullptr;
+    m_weaponNameEl  = nullptr;
     m_crosshairEl   = nullptr;
     m_hitMarkerEl   = nullptr;
     m_context       = nullptr;
@@ -88,7 +94,8 @@ void HudOverlay::Shutdown() noexcept {
 
 void HudOverlay::UpdateHud(
     const simulation::PlayerStateHot& localPlayer,
-    const simulation::WeaponState& localWeaponState
+    const simulation::WeaponState& localWeaponState,
+    const simulation::WeaponDef& localWeaponDef
 ) noexcept {
     // 1. Process hit marker auto-hide timer (200ms duration)
     if (m_hitMarkerActive) {
@@ -126,7 +133,15 @@ void HudOverlay::UpdateHud(
         }
     }
 
-    // 3. Ammo Status Update: only touch DOM when ammo or reloading state changes
+    // 3. Weapon Name Update
+    if (localWeaponDef.weaponId != m_lastWeaponId) {
+        m_lastWeaponId = localWeaponDef.weaponId;
+        if (m_weaponNameEl) {
+            m_weaponNameEl->SetInnerRML(localWeaponDef.name.data());
+        }
+    }
+
+    // 4. Ammo Status Update: only touch DOM when ammo or reloading state changes
     const bool isReloading    = localWeaponState.isReloading;
     const int32_t currentAmmo = localWeaponState.currentAmmoInMag;
     const int32_t reserveAmmo = localWeaponState.reserveAmmo;

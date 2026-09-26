@@ -1,0 +1,153 @@
+<rml>
+<head>
+    <title>Tactical Buy Menu</title>
+    <link type="text/rcss" href="menu_shell.rcss"/>
+    <link type="text/rcss" href="buy_menu.rcss"/>
+</head>
+<body data-model="menu">
+    <div id="buy-backdrop">
+        <div class="buy-modal-container">
+            <!-- Modal Header -->
+            <div class="buy-header">
+                <div class="buy-header-left">
+                    <div class="buy-title">ARSENAL &amp; ARMORY</div>
+                    <div class="buy-subtitle">SELECT AND EQUIP TACTICAL LOADOUT &bull; ROUND PREPARATION</div>
+                </div>
+                <div class="buy-header-right">
+                    <div class="credits-badge">FUNDS: <span class="credits-val">$9,000</span></div>
+                    <button class="buy-close-btn" data-event-click="close_buy_menu">CLOSE [ESC / B]</button>
+                </div>
+            </div>
+
+            <!-- Weapon Categories Container -->
+            <div class="buy-content-scroll">
+                <!-- Primary Category: Rifles -->
+                <div class="buy-section">
+                    <div class="buy-section-title">
+                        <span class="category-icon">&bull;</span> PRIMARY WEAPONS &mdash; ASSAULT RIFLES
+                    </div>
+                    <div class="weapon-grid">
+                        <!-- Vandal -->
+                        <div class="weapon-card" data-class-equipped="buy.selectedWeaponId == 1" data-event-click="select_weapon(1)">
+                            <div class="card-header">
+                                <div class="weapon-name">VANDAL RIFLE</div>
+                                <div class="weapon-cost">$2,900</div>
+                            </div>
+                            <div class="weapon-badge">FULL AUTO &bull; 640 RPM &bull; HIGH DAMAGE</div>
+                            <div class="weapon-stats">
+                                <div class="stat-row">
+                                    <span class="stat-label">HEAD / BODY:</span>
+                                    <span class="stat-val highlight-dmg">160 / 40 HP</span>
+                                </div>
+                                <div class="stat-row">
+                                    <span class="stat-label">MAGAZINE:</span>
+                                    <span class="stat-val">25 RDS</span>
+                                </div>
+                                <div class="stat-row">
+                                    <span class="stat-label">FALLOFF:</span>
+                                    <span class="stat-val highlight-acc">NONE (1-TAP HEAD ALL RANGES)</span>
+                                </div>
+                            </div>
+                            <button class="buy-btn" data-event-click="select_weapon(1)">
+                                EQUIP [1]
+                            </button>
+                        </div>
+
+                        <!-- AK-12 -->
+                        <div class="weapon-card" data-class-equipped="buy.selectedWeaponId == 2" data-event-click="select_weapon(2)">
+                            <div class="card-header">
+                                <div class="weapon-name">AK-12 TACTICAL</div>
+                                <div class="weapon-cost">$2,900</div>
+                            </div>
+                            <div class="weapon-badge">HIGH FIRE-RATE &bull; 700 RPM &bull; AGGRESSIVE</div>
+                            <div class="weapon-stats">
+                                <div class="stat-row">
+                                    <span class="stat-label">HEAD / BODY:</span>
+                                    <span class="stat-val highlight-dmg">156 / 39 HP</span>
+                                </div>
+                                <div class="stat-row">
+                                    <span class="stat-label">MAGAZINE:</span>
+                                    <span class="stat-val">30 RDS</span>
+                                </div>
+                                <div class="stat-row">
+                                    <span class="stat-label">FALLOFF:</span>
+                                    <span class="stat-val">140 HP @ 15-30M</span>
+                                </div>
+                            </div>
+                            <button class="buy-btn" data-event-click="select_weapon(2)">
+                                EQUIP [2]
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Secondary Category: Handguns & Sidearms -->
+                <div class="buy-section">
+                    <div class="buy-section-title">
+                        <span class="category-icon">&bull;</span> SECONDARY WEAPONS &mdash; PRECISION SIDEARMS
+                    </div>
+                    <div class="weapon-grid">
+                        <!-- Desert Eagle -->
+                        <div class="weapon-card" data-class-equipped="buy.selectedWeaponId == 3" data-event-click="select_weapon(3)">
+                            <div class="card-header">
+                                <div class="weapon-name">DESERT EAGLE</div>
+                                <div class="weapon-cost">$700</div>
+                            </div>
+                            <div class="weapon-badge">HEAVY MAGNUM &bull; 250 RPM &bull; HIGH PEN</div>
+                            <div class="weapon-stats">
+                                <div class="stat-row">
+                                    <span class="stat-label">HEAD / BODY:</span>
+                                    <span class="stat-val highlight-dmg">145 / 50 HP</span>
+                                </div>
+                                <div class="stat-row">
+                                    <span class="stat-label">MAGAZINE:</span>
+                                    <span class="stat-val">7 RDS</span>
+                                </div>
+                                <div class="stat-row">
+                                    <span class="stat-label">MOBILITY:</span>
+                                    <span class="stat-val highlight-acc">HIGH RUN/WALK ACCURACY</span>
+                                </div>
+                            </div>
+                            <button class="buy-btn" data-event-click="select_weapon(3)">
+                                EQUIP [3]
+                            </button>
+                        </div>
+
+                        <!-- Korth Revolver -->
+                        <div class="weapon-card" data-class-equipped="buy.selectedWeaponId == 4" data-event-click="select_weapon(4)">
+                            <div class="card-header">
+                                <div class="weapon-name">KORTH REVOLVER</div>
+                                <div class="weapon-cost">$800</div>
+                            </div>
+                            <div class="weapon-badge">CUSTOM 6-SHOT &bull; 180 RPM &bull; PINPOINT</div>
+                            <div class="weapon-stats">
+                                <div class="stat-row">
+                                    <span class="stat-label">HEAD / BODY:</span>
+                                    <span class="stat-val highlight-dmg">160 / 55 HP</span>
+                                </div>
+                                <div class="stat-row">
+                                    <span class="stat-label">MAGAZINE:</span>
+                                    <span class="stat-val">6 RDS</span>
+                                </div>
+                                <div class="stat-row">
+                                    <span class="stat-label">LETHALITY:</span>
+                                    <span class="stat-val highlight-acc">1-TAP HEADSHOT ANY RANGE</span>
+                                </div>
+                            </div>
+                            <button class="buy-btn" data-event-click="select_weapon(4)">
+                                EQUIP [4]
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Footer Key Hints -->
+            <div class="buy-footer">
+                <div class="footer-hint">HOTKEYS: <span class="key-hint">[1]</span> Vandal &bull; <span class="key-hint">[2]</span> AK-12 &bull; <span class="key-hint">[3]</span> Deagle &bull; <span class="key-hint">[4]</span> Korth</div>
+                <div class="footer-hint">PRESS <span class="key-hint">[B]</span> OR <span class="key-hint">[ESC]</span> TO RETURN TO GAME</div>
+            </div>
+        </div>
+    </div>
+</body>
+</rml>

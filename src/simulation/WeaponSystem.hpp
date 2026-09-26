@@ -13,9 +13,15 @@ namespace simulation {
 // Weapon Identifiers
 // -----------------------------------------------------------------------------
 namespace WeaponId {
-    inline constexpr uint32_t None    = 0;
-    inline constexpr uint32_t Rifle   = 1;
-    inline constexpr uint32_t Phantom = 2;
+    inline constexpr uint32_t None        = 0;
+    inline constexpr uint32_t Vandal      = 1;
+    inline constexpr uint32_t AK12        = 2;
+    inline constexpr uint32_t DesertEagle = 3;
+    inline constexpr uint32_t Korth       = 4;
+
+    // Backward compatibility aliases
+    inline constexpr uint32_t Rifle   = Vandal;
+    inline constexpr uint32_t Phantom = AK12;
 }
 
 // -----------------------------------------------------------------------------
@@ -148,17 +154,31 @@ static_assert(std::is_standard_layout_v<FireResult> && std::is_trivially_copyabl
 // 5. Weapon Definitions Factory Functions
 // -----------------------------------------------------------------------------
 
-// Weapon 1: Tactical Assault Rifle (Fast-firing 660 RPM, moderate punch, controllable S-curve)
-inline constexpr uint32_t RIFLE_RECOIL_COUNT = 25;
-extern const std::array<RecoilShot, RIFLE_RECOIL_COUNT> G_RIFLE_RECOIL_TABLE;
+// Weapon 1: Vandal Rifle (640 RPM, flat 160/40/34 damage, tactical S-curve)
+inline constexpr uint32_t VANDAL_RECOIL_COUNT = 25;
+extern const std::array<RecoilShot, VANDAL_RECOIL_COUNT> G_VANDAL_RECOIL_TABLE;
 
-// Weapon 2: Heavy Marksman Rifle (Slower 450 RPM, heavier punch and lateral drift)
-inline constexpr uint32_t MARKSMAN_RECOIL_COUNT = 20;
-extern const std::array<RecoilShot, MARKSMAN_RECOIL_COUNT> G_MARKSMAN_RECOIL_TABLE;
+// Weapon 2: AK-12 Tactical Rifle (700 RPM, 140/35/29 damage, tight climb)
+inline constexpr uint32_t AK12_RECOIL_COUNT = 30;
+extern const std::array<RecoilShot, AK12_RECOIL_COUNT> G_AK12_RECOIL_TABLE;
 
-[[nodiscard]] constexpr WeaponDef CreateRifleDef() noexcept {
+// Weapon 3: Desert Eagle Heavy Handgun (250 RPM semi-auto, 145/50/42 damage)
+inline constexpr uint32_t DEAGLE_RECOIL_COUNT = 7;
+extern const std::array<RecoilShot, DEAGLE_RECOIL_COUNT> G_DEAGLE_RECOIL_TABLE;
+
+// Weapon 4: Korth Precision Revolver (180 RPM semi-auto, 160/55/46 damage)
+inline constexpr uint32_t KORTH_RECOIL_COUNT = 6;
+extern const std::array<RecoilShot, KORTH_RECOIL_COUNT> G_KORTH_RECOIL_TABLE;
+
+// Backward compatibility references
+inline constexpr uint32_t RIFLE_RECOIL_COUNT = VANDAL_RECOIL_COUNT;
+inline constexpr uint32_t MARKSMAN_RECOIL_COUNT = AK12_RECOIL_COUNT;
+#define G_RIFLE_RECOIL_TABLE G_VANDAL_RECOIL_TABLE
+#define G_MARKSMAN_RECOIL_TABLE G_AK12_RECOIL_TABLE
+
+[[nodiscard]] constexpr WeaponDef CreateVandalDef() noexcept {
     WeaponDef def{};
-    def.weaponId = WeaponId::Rifle;
+    def.weaponId = WeaponId::Vandal;
     def.name = {'V', 'a', 'n', 'd', 'a', 'l', ' ', 'R', 'i', 'f', 'l', 'e', '\0'};
     def.magazineSize = 25;
     def.defaultReserveAmmo = 999999;
@@ -176,8 +196,8 @@ extern const std::array<RecoilShot, MARKSMAN_RECOIL_COUNT> G_MARKSMAN_RECOIL_TAB
     };
     def.numDamageBrackets = 1;
 
-    def.recoilTable = G_RIFLE_RECOIL_TABLE.data();
-    def.recoilTableLength = RIFLE_RECOIL_COUNT;
+    def.recoilTable = G_VANDAL_RECOIL_TABLE.data();
+    def.recoilTableLength = VANDAL_RECOIL_COUNT;
     def.recoilTableLoops = true;          // Loops ceiling-sway entries indefinitely during sustained fire
     def.recoilLoopStartIndex = 11;        // Loop starts at entry 11 (shot 12)
     def.patternResetTicks = 45;           // ~0.35s pause resets spray pattern to shot 1
@@ -194,10 +214,10 @@ extern const std::array<RecoilShot, MARKSMAN_RECOIL_COUNT> G_MARKSMAN_RECOIL_TAB
     return def;
 }
 
-[[nodiscard]] constexpr WeaponDef CreateHeavyRifleDef() noexcept {
+[[nodiscard]] constexpr WeaponDef CreateAK12Def() noexcept {
     WeaponDef def{};
-    def.weaponId = WeaponId::Phantom;
-    def.name = {'P', 'h', 'a', 'n', 't', 'o', 'm', ' ', 'C', 'a', 'r', 'b', 'i', 'n', 'e', '\0'};
+    def.weaponId = WeaponId::AK12;
+    def.name = {'A', 'K', '-', '1', '2', ' ', 'T', 'a', 'c', 't', 'i', 'c', 'a', 'l', '\0'};
     def.magazineSize = 30;
     def.defaultReserveAmmo = 999999;
     def.fireIntervalTicks = 11;      // ~698 RPM at 128 Hz (0.0859s per shot)
@@ -226,29 +246,118 @@ extern const std::array<RecoilShot, MARKSMAN_RECOIL_COUNT> G_MARKSMAN_RECOIL_TAB
     };
     def.numDamageBrackets = 3;
 
-    def.recoilTable = G_MARKSMAN_RECOIL_TABLE.data();
-    def.recoilTableLength = MARKSMAN_RECOIL_COUNT;
-    def.recoilTableLoops = true;          // Loops ceiling-sway entries indefinitely during sustained fire
-    def.recoilLoopStartIndex = 10;        // Loop starts at entry 10 (shot 11)
-    def.patternResetTicks = 40;           // ~0.31s pause resets spray pattern
-    def.recoilRecoveryRate = 14.0f;       // Snappy recoil recovery
+    def.recoilTable = G_AK12_RECOIL_TABLE.data();
+    def.recoilTableLength = AK12_RECOIL_COUNT;
+    def.recoilTableLoops = true;
+    def.recoilLoopStartIndex = 12;
+    def.patternResetTicks = 40;
+    def.recoilRecoveryRate = 14.0f;
 
-    def.standStillSpreadDeg         = 0.05f;  // Pinpoint first bullet
-    def.continuousSpraySpreadDeg    = 1.20f;  // Authentic continuous spray bloom cone
-    def.walkSpreadDeg               = 3.20f;  // Heavy spread penalty while walking
-    def.runSpreadDeg                = 11.00f; // Massive spread penalty when running
-    def.airborneSpreadDeg           = 16.00f; // Very heavy spread while airborne/jumping
+    def.standStillSpreadDeg         = 0.05f;
+    def.continuousSpraySpreadDeg    = 1.20f;
+    def.walkSpreadDeg               = 3.20f;
+    def.runSpreadDeg                = 11.00f;
+    def.airborneSpreadDeg           = 16.00f;
     def.speedThresholdStanding      = 0.60f;
     def.speedThresholdWalking       = 2.40f;
 
     return def;
 }
 
-inline constexpr WeaponDef G_WEAPON_RIFLE   = CreateRifleDef();
-inline constexpr WeaponDef G_WEAPON_PHANTOM = CreateHeavyRifleDef();
+[[nodiscard]] constexpr WeaponDef CreateDesertEagleDef() noexcept {
+    WeaponDef def{};
+    def.weaponId = WeaponId::DesertEagle;
+    def.name = {'D', 'e', 's', 'e', 'r', 't', ' ', 'E', 'a', 'g', 'l', 'e', '\0'};
+    def.magazineSize = 7;
+    def.defaultReserveAmmo = 999999;
+    def.fireIntervalTicks = 31;      // ~248 RPM at 128 Hz (0.242s per shot)
+    def.reloadDurationTicks = 160;   // 1.25s reload
+    def.isAutomatic = false;         // Semi-automatic
+    def.eyeOffsetZ = 0.70f;
 
-/// Backward compatibility alias
-inline constexpr WeaponDef G_WEAPON_DESERT_EAGLE = G_WEAPON_PHANTOM;
+    // Heavy pistol punch: 145 headshot (0-30m), 120 (30m+)
+    def.damageBrackets[0] = DamageBracket{
+        .maxRange   = 30.0f,
+        .headDamage = 145.0f,
+        .bodyDamage = 50.0f,
+        .legDamage  = 42.0f
+    };
+    def.damageBrackets[1] = DamageBracket{
+        .maxRange   = FLT_MAX,
+        .headDamage = 120.0f,
+        .bodyDamage = 40.0f,
+        .legDamage  = 34.0f
+    };
+    def.numDamageBrackets = 2;
+
+    def.recoilTable = G_DEAGLE_RECOIL_TABLE.data();
+    def.recoilTableLength = DEAGLE_RECOIL_COUNT;
+    def.recoilTableLoops = false;
+    def.recoilLoopStartIndex = 0;
+    def.patternResetTicks = 35;
+    def.recoilRecoveryRate = 18.0f; // Fast snappy recovery
+
+    def.standStillSpreadDeg         = 0.08f;
+    def.continuousSpraySpreadDeg    = 2.20f;
+    def.walkSpreadDeg               = 2.50f; // Handgun high mobile accuracy
+    def.runSpreadDeg                = 7.00f;
+    def.airborneSpreadDeg           = 12.00f;
+    def.speedThresholdStanding      = 0.80f;
+    def.speedThresholdWalking       = 2.80f;
+
+    return def;
+}
+
+[[nodiscard]] constexpr WeaponDef CreateKorthDef() noexcept {
+    WeaponDef def{};
+    def.weaponId = WeaponId::Korth;
+    def.name = {'K', 'o', 'r', 't', 'h', ' ', 'R', 'e', 'v', 'o', 'l', 'v', 'e', 'r', '\0'};
+    def.magazineSize = 6;
+    def.defaultReserveAmmo = 999999;
+    def.fireIntervalTicks = 42;      // ~182 RPM at 128 Hz (0.328s per shot)
+    def.reloadDurationTicks = 192;   // 1.5s reload
+    def.isAutomatic = false;         // Precision revolver semi-auto
+    def.eyeOffsetZ = 0.70f;
+
+    // Lethal 1-tap headshot revolver at all ranges
+    def.damageBrackets[0] = DamageBracket{
+        .maxRange   = FLT_MAX,
+        .headDamage = 160.0f, // 1-shot headshot kill
+        .bodyDamage = 55.0f,  // 2-shot body kill
+        .legDamage  = 46.0f
+    };
+    def.numDamageBrackets = 1;
+
+    def.recoilTable = G_KORTH_RECOIL_TABLE.data();
+    def.recoilTableLength = KORTH_RECOIL_COUNT;
+    def.recoilTableLoops = false;
+    def.recoilLoopStartIndex = 0;
+    def.patternResetTicks = 45;
+    def.recoilRecoveryRate = 16.0f;
+
+    def.standStillSpreadDeg         = 0.03f; // Pinpoint precision revolver
+    def.continuousSpraySpreadDeg    = 3.00f;
+    def.walkSpreadDeg               = 2.20f;
+    def.runSpreadDeg                = 6.50f;
+    def.airborneSpreadDeg           = 10.00f;
+    def.speedThresholdStanding      = 0.80f;
+    def.speedThresholdWalking       = 2.80f;
+
+    return def;
+}
+
+// Backward compatibility alias factory functions
+[[nodiscard]] constexpr WeaponDef CreateRifleDef() noexcept { return CreateVandalDef(); }
+[[nodiscard]] constexpr WeaponDef CreateHeavyRifleDef() noexcept { return CreateAK12Def(); }
+
+inline constexpr WeaponDef G_WEAPON_VANDAL       = CreateVandalDef();
+inline constexpr WeaponDef G_WEAPON_AK12         = CreateAK12Def();
+inline constexpr WeaponDef G_WEAPON_DESERT_EAGLE = CreateDesertEagleDef();
+inline constexpr WeaponDef G_WEAPON_KORTH        = CreateKorthDef();
+
+// Backward compatibility aliases
+inline constexpr WeaponDef G_WEAPON_RIFLE        = G_WEAPON_VANDAL;
+inline constexpr WeaponDef G_WEAPON_PHANTOM      = G_WEAPON_AK12;
 
 [[nodiscard]] constexpr WeaponState CreateInitialWeaponState(const WeaponDef& def) noexcept {
     WeaponState state{};
@@ -263,18 +372,25 @@ inline constexpr WeaponDef G_WEAPON_DESERT_EAGLE = G_WEAPON_PHANTOM;
 }
 
 [[nodiscard]] inline const WeaponDef* FindWeaponDefById(uint32_t id) noexcept {
-    if (id == WeaponId::Rifle) return &G_WEAPON_RIFLE;
-    if (id == WeaponId::Phantom) return &G_WEAPON_PHANTOM;
-    return nullptr;
+    if (id == WeaponId::Vandal)      return &G_WEAPON_VANDAL;
+    if (id == WeaponId::AK12)        return &G_WEAPON_AK12;
+    if (id == WeaponId::DesertEagle) return &G_WEAPON_DESERT_EAGLE;
+    if (id == WeaponId::Korth)       return &G_WEAPON_KORTH;
+    return &G_WEAPON_VANDAL;
 }
 
 [[nodiscard]] inline const WeaponDef* FindWeaponDefByName(std::string_view name) noexcept {
-    if (name == "rifle" || name == "Rifle" || name == "vandal" || name == "Vandal") {
-        return &G_WEAPON_RIFLE;
+    if (name == "vandal" || name == "Vandal" || name == "rifle" || name == "Rifle") {
+        return &G_WEAPON_VANDAL;
     }
-    if (name == "phantom" || name == "Phantom" || name == "carbine" || name == "Carbine" ||
-        name == "desert-eagle" || name == "deagle" || name == "Desert Eagle") {
-        return &G_WEAPON_PHANTOM;
+    if (name == "ak12" || name == "ak-12" || name == "AK12" || name == "AK-12" || name == "phantom" || name == "Phantom") {
+        return &G_WEAPON_AK12;
+    }
+    if (name == "desert-eagle" || name == "deagle" || name == "Desert Eagle" || name == "DesertEagle") {
+        return &G_WEAPON_DESERT_EAGLE;
+    }
+    if (name == "korth" || name == "Korth" || name == "revolver" || name == "Revolver") {
+        return &G_WEAPON_KORTH;
     }
     return nullptr;
 }

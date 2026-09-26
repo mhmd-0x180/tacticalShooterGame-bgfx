@@ -38,13 +38,13 @@ simulation::UserCommand GenerateBotCommand(
     uint32_t currentTick
 ) noexcept {
     simulation::UserCommand cmd{};
-    cmd.sequenceNumber = ++state.sequenceNumber;
-    cmd.clientTick     = currentTick;
+    cmd.sequenceNumber   = ++state.sequenceNumber;
+    cmd.clientTick       = currentTick;
     // Bots always hold the attack button — StepWeapon handles cooldown/burst
-    cmd.buttons        = simulation::ButtonFlags::ATTACK;
-    cmd.moveForward    = 0;
-    cmd.moveRight      = 0;
-    cmd._padding       = 0;
+    cmd.buttons          = simulation::ButtonFlags::ATTACK;
+    cmd.moveForward      = 0;
+    cmd.moveRight        = 0;
+    cmd.selectedWeaponId = static_cast<uint8_t>(simulation::WeaponId::Vandal);
 
     switch (config.behavior) {
         case BotBehavior::Stationary: {

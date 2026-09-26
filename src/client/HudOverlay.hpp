@@ -46,9 +46,10 @@ public:
 
     /// Updates local player HUD readouts (called once per rendered frame from ClientApp):
     /// - Evaluates hit marker auto-hide timer.
-    /// - Only touches RmlUi DOM elements when health, ammo, or reload state actually changes.
+    /// - Only touches RmlUi DOM elements when health, ammo, reload state, or equipped weapon actually changes.
     void UpdateHud(const simulation::PlayerStateHot& localPlayer,
-                   const simulation::WeaponState& localWeaponState) noexcept;
+                   const simulation::WeaponState& localWeaponState,
+                   const simulation::WeaponDef& localWeaponDef) noexcept;
 
     /// Triggers hit marker visual feedback:
     /// - Briefly shows centered #hit-marker (200ms) then auto-hides.
@@ -70,6 +71,7 @@ private:
     // Cached DOM element pointers
     Rml::Element*         m_healthValEl{nullptr};
     Rml::Element*         m_ammoDisplayEl{nullptr};
+    Rml::Element*         m_weaponNameEl{nullptr};
     Rml::Element*         m_crosshairEl{nullptr};
     Rml::Element*         m_hitMarkerEl{nullptr};
 
@@ -80,6 +82,7 @@ private:
     int32_t               m_lastAmmoInMag{-999};
     int32_t               m_lastReserveAmmo{-999};
     bool                  m_lastReloading{false};
+    uint32_t              m_lastWeaponId{0};
 
     // Hit marker state
     bool                  m_hitMarkerActive{false};
