@@ -64,7 +64,8 @@ struct ClientSession {
     uint32_t                                                 lastSimulatedSeq{0};
     simulation::UserCommand                                  lastExecutedCmd{};
     simulation::PlayerStateHot                               state{};
-    simulation::WeaponState                                  weaponState{simulation::CreateInitialWeaponState(simulation::G_WEAPON_RIFLE)};
+    uint32_t                                                 activeWeaponId{simulation::WeaponId::Vandal};
+    simulation::WeaponState                                  weaponState{simulation::CreateInitialWeaponState(simulation::G_WEAPON_VANDAL)};
     simulation::Vec3                                         lastFiredDirection{0.0f, 0.0f, 0.0f};
     core::RingBuffer<simulation::UserCommand, CMD_BUFFER_SZ> commandQueue{};
 };
@@ -203,6 +204,8 @@ void OnConnectionStatusChanged(SteamNetConnectionStatusChangedCallback_t* info) 
                 client.active = true;
                 client.lastReceivedSeq = 0;
                 client.lastSimulatedSeq = 0;
+                client.activeWeaponId = simulation::WeaponId::Vandal;
+                client.weaponState = simulation::CreateInitialWeaponState(simulation::G_WEAPON_VANDAL);
                 client.commandQueue.Clear();
 
                 // Initialize spawn state matching exact map spawn coordinates
@@ -465,7 +468,8 @@ void ExecuteTick(uint32_t currentTick) {
                 const simulation::WeaponDef& weaponDef = weaponDefPtr ? *weaponDefPtr : simulation::G_WEAPON_VANDAL;
 
                 // If weapon switch occurred, initialize fresh weapon state for new weapon
-                if (client.weaponState.currentAmmoInMag > weaponDef.magazineSize) {
+                if (client.activeWeaponId != activeWeaponId) {
+                    client.activeWeaponId = activeWeaponId;
                     client.weaponState = simulation::CreateInitialWeaponState(weaponDef);
                 }
 

@@ -106,6 +106,7 @@ struct WeaponState {
     uint32_t shotsFiredThisBurst{0};     // drives BOTH System A table index AND is reset by patternResetTicks
     bool isReloading{false};
     bool wasAttackHeldLastTick{false};   // tracked HERE internally
+    bool pendingSemiAutoFire{false};     // buffers rapid-fire clicks during fire-rate cooldown
 };
 
 static_assert(std::is_standard_layout_v<WeaponState> && std::is_trivially_copyable_v<WeaponState>,

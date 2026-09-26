@@ -212,11 +212,19 @@ FireResult StepWeapon(
         return {};
     }
 
-    // b. Update state.wasAttackHeldLastTick tracking internally:
-    // Read current ATTACK bit, compare against previous value stored, store current for next call
+    // b. Semi-auto fresh click edge detection & buffering:
     const bool currentAttackHeld = (cmd.buttons & simulation::ButtonFlags::ATTACK) != 0;
-    const bool prevAttackHeld    = state.wasAttackHeldLastTick;
+    const bool isFreshPress      = currentAttackHeld && !state.wasAttackHeldLastTick;
     state.wasAttackHeldLastTick  = currentAttackHeld;
+
+    // For semi-auto weapons:
+    // When the user clicks (fresh press), we set pendingSemiAutoFire = true.
+    // It remains true until a shot actually executes (or weapon reloads), ensuring fast clicks always fire as soon as cooldown finishes.
+    if (!def.isAutomatic) {
+        if (isFreshPress) {
+            state.pendingSemiAutoFire = true;
+        }
+    }
 
     // c. Pattern reset: if (currentTick - state.lastFireTick) >= def.patternResetTicks,
     // set state.shotsFiredThisBurst = 0. This is INDEPENDENT of ammo/reload.
@@ -246,15 +254,17 @@ FireResult StepWeapon(
         return {};
     }
 
-    // e. Fire rate / ammo / semi-auto rejection:
-    // Reject if ATTACK not pressed
-    if (!currentAttackHeld) {
-        return {};
-    }
-
-    // Reject semi-auto weapons if attack was held last tick (requires release & fresh press)
-    if (!def.isAutomatic && prevAttackHeld) {
-        return {};
+    // e. Fire rate / ammo / semi-auto trigger check:
+    // For automatic weapons: requires ATTACK to be held.
+    // For semi-automatic weapons: requires a fresh click or a buffered click (will NOT fire repeatedly if held).
+    if (def.isAutomatic) {
+        if (!currentAttackHeld) {
+            return {};
+        }
+    } else {
+        if (!state.pendingSemiAutoFire) {
+            return {};
+        }
     }
 
     // Infinite ammo check for rapid testing (toggled via cl_infinite_ammo)
@@ -281,6 +291,11 @@ FireResult StepWeapon(
     // Reject if fireIntervalTicks hasn't elapsed since last shot
     if (state.lastFireTick > 0 && (currentTick - state.lastFireTick) < def.fireIntervalTicks) {
         return {};
+    }
+
+    // Consume buffered semi-auto click on successful shot
+    if (!def.isAutomatic) {
+        state.pendingSemiAutoFire = false;
     }
 
     // f. On successful fire:
