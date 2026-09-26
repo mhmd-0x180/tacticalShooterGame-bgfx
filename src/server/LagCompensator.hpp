@@ -12,22 +12,9 @@ namespace server {
 // -----------------------------------------------------------------------------
 // Hitbox Bone Classifications & Damage Multipliers
 // -----------------------------------------------------------------------------
-enum class HitboxBone : uint8_t {
-    Head  = 0,
-    Torso = 1,
-    Arms  = 2,
-    Legs  = 3,
-    Count = 4
-};
-
-// -----------------------------------------------------------------------------
-// Oriented Bounding Box (OBB) Definition (Standard Layout POD)
-// -----------------------------------------------------------------------------
-using OBB = simulation::OBB;
-
-struct HitboxSet {
-    std::array<OBB, static_cast<size_t>(HitboxBone::Count)> bones{};
-};
+using HitboxBone = simulation::HitboxBone;
+using OBB        = simulation::OBB;
+using HitboxSet  = simulation::HitboxSet;
 
 // -----------------------------------------------------------------------------
 // Per-Tick Player Hitbox Snapshot (128-Tick Circular History)
@@ -41,7 +28,7 @@ struct PlayerSnapshot {
 
 struct HitResult {
     bool             hit{false};
-    HitboxBone       bone{HitboxBone::Torso};
+    HitboxBone       bone{HitboxBone::Chest};
     float            hitDistance{0.0f};
     simulation::Vec3 hitPoint{0.0f, 0.0f, 0.0f};
     float            damageMultiplier{1.0f};
@@ -60,7 +47,7 @@ static_assert(std::is_standard_layout_v<PlayerSnapshot> && std::is_trivially_cop
 class LagCompensator {
 public:
     static constexpr size_t HISTORY_CAPACITY = 128; // Exactly 1.0 second of history at 128 Hz
-    static constexpr size_t MAX_TRACKED_PLAYERS = 16;
+    static constexpr size_t MAX_TRACKED_PLAYERS = 128; // Clients (0-15) and Bots (100-103)
 
     LagCompensator() noexcept = default;
 
@@ -84,13 +71,37 @@ public:
         HitResult& outResult
     ) noexcept;
 
-    /// Pure Ray-OBB slab intersection algorithm.
-    [[nodiscard]] static bool IntersectRayOBB(
+    /// Pure Ray-OBB slab intersection algorithm (inline — shared by client and server).
+    [[nodiscard]] static inline bool IntersectRayOBB(
         const simulation::Vec3& rayOrigin,
         const simulation::Vec3& rayDir,
         const OBB& obb,
         float& outDistance
-    ) noexcept;
+    ) noexcept {
+        float tMin = 0.0f;
+        float tMax = 100000.0f;
+        const simulation::Vec3 p = obb.center - rayOrigin;
+        const float extentsArr[3] = { obb.extents.x, obb.extents.y, obb.extents.z };
+
+        for (int i = 0; i < 3; ++i) {
+            const float e = obb.axes[i].Dot(rayDir);
+            const float f = obb.axes[i].Dot(p);
+
+            if (e > 0.00001f || e < -0.00001f) {
+                float t1 = (f - extentsArr[i]) / e;
+                float t2 = (f + extentsArr[i]) / e;
+                if (t1 > t2) { const float tmp = t1; t1 = t2; t2 = tmp; }
+                if (t1 > tMin) tMin = t1;
+                if (t2 < tMax) tMax = t2;
+                if (tMin > tMax || tMax < 0.0f) return false;
+            } else {
+                if (f > extentsArr[i] || f < -extentsArr[i]) return false;
+            }
+        }
+
+        outDistance = tMin;
+        return true;
+    }
 
 private:
     struct PlayerHistory {

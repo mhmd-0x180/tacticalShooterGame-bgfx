@@ -6,6 +6,7 @@
 
 #include "simulation/SimulationTypes.hpp"
 #include "simulation/WeaponSystem.hpp"
+#include "audio/AudioTypes.hpp"
 #include "core/ConsoleVariables.hpp"
 #include "core/Logger.hpp"
 
@@ -61,6 +62,16 @@ public:
         m_collisionWorld = world;
     }
 
+    void SetRemoteEntityManager(const class RemoteEntityManager* rem) noexcept {
+        m_remoteEntityManager = rem;
+    }
+
+    /// Spawns a 3D bullet tracer line
+    void AddTracer(const simulation::Vec3& start, const simulation::Vec3& end, float maxLifeTime = 0.08f) noexcept;
+
+    /// Spawns a 3D bullet impact marker
+    void AddImpact(const simulation::Vec3& pos, const simulation::Vec3& normal, float maxLifeTime = 4.0f) noexcept;
+
     /// Triggers hit marker feedback via registered HudOverlay on confirmed hit
     void TriggerHitMarker(bool wasKill) noexcept;
 
@@ -86,6 +97,10 @@ public:
     ///   so rollback replay simulation uses authoritative attack hold state
     void Reconcile(uint32_t ackSequence, const WeaponState& serverState, const WeaponDef& def);
 
+    // --- Visualizer Rendering ---
+    /// Renders active bullet tracers and impact markers according to cvars r_drawbullettracer and r_drawbulletimpact
+    void RenderVisuals(float dt) noexcept;
+
     // --- State Accessors ---
     [[nodiscard]] const WeaponState& GetLocalState() const noexcept { return localState; }
     [[nodiscard]] WeaponState& GetLocalState() noexcept { return localState; }
@@ -95,7 +110,12 @@ public:
     }
 
     [[nodiscard]] uint32_t GetLastMuzzleFlashTick() const noexcept { return lastMuzzleFlashTick; }
-    [[nodiscard]] uint32_t GetCorrectionCount() const noexcept { return m_correctionCount; }
+    void SetCustomFireSound(audio::SoundId soundId) noexcept {
+        m_customFireSound = soundId;
+    }
+    [[nodiscard]] audio::SoundId GetCustomFireSound() const noexcept {
+        return m_customFireSound;
+    }
 
     // Public members directly matching requirement names
     WeaponState                               localState{};
@@ -103,6 +123,29 @@ public:
     uint32_t                                  lastMuzzleFlashTick{0};
 
 private:
+    struct ActiveTracer {
+        simulation::Vec3 start;
+        simulation::Vec3 end;
+        float            lifeTime{0.0f};
+        float            maxLifeTime{0.10f};
+    };
+
+    struct ActiveImpact {
+        simulation::Vec3 pos;
+        simulation::Vec3 normal;
+        float            lifeTime{0.0f};
+        float            maxLifeTime{3.0f};
+    };
+
+    static constexpr size_t MAX_ACTIVE_TRACERS = 32;
+    static constexpr size_t MAX_ACTIVE_IMPACTS = 64;
+
+    std::array<ActiveTracer, MAX_ACTIVE_TRACERS> m_activeTracers{};
+    size_t                                      m_activeTracerCount{0};
+
+    std::array<ActiveImpact, MAX_ACTIVE_IMPACTS> m_activeImpacts{};
+    size_t                                      m_activeImpactCount{0};
+
     renderer::BgfxRenderer*     m_bgfxRenderer{nullptr};
     renderer::ViewModelRenderer* m_viewModelRenderer{nullptr};
     renderer::DebugLinePass*     m_debugLinePass{nullptr};
@@ -111,8 +154,10 @@ private:
     void*                        m_muzzleFlashUserData{nullptr};
     HudOverlay*                  m_hudOverlay{nullptr};
     const simulation::CollisionWorld* m_collisionWorld{nullptr};
+    const class RemoteEntityManager* m_remoteEntityManager{nullptr};
 
     uint32_t                     m_correctionCount{0};
+    audio::SoundId               m_customFireSound{audio::SoundId::None};
     // Logging transition tracking
     int32_t                      m_prevLoggedAmmoInMag{-1};
     int32_t                      m_prevLoggedReserveAmmo{-1};

@@ -48,6 +48,12 @@ public:
         float dt = simulation::TICK_DELTA
     ) noexcept;
 
+    /// Updates the current predicted state and its historical record (e.g. after weapon prediction adds recoil).
+    void UpdatePredictedState(
+        uint32_t sequence,
+        const simulation::PlayerStateHot& updatedState
+    ) noexcept;
+
     /// Reconciles authoritative server updates:
     /// - Verifies stateHash against server's authoritative state hash and dumps mismatch diff if desynced.
     /// - Evaluates divergence between predicted position at ackSequence and authoritativeState.position.

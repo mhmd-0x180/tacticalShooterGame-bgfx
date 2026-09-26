@@ -238,13 +238,26 @@ PlayerStateHot StepPlayer(
 
     // 5. Ground Friction & Acceleration
     if (next.onGround) {
-        // Scale stop speed proportionally to current max speed (40% ratio) so crouch acceleration easily
+        // Scale stop speed proportionally to current maxSpeed (40% ratio) so crouch acceleration easily
         // overcomes friction threshold, maintaining a constant steady-state speed instead of decelerating to zero.
         const float effectiveStopSpeed = std::min(MovementConfig::STOP_SPEED, maxSpeed * 0.40f);
         ApplyFriction(next.velocity, MovementConfig::FRICTION, effectiveStopSpeed, dt);
         Accelerate(next.velocity, wishDir, wishSpeed, MovementConfig::GROUND_ACCEL, dt);
+
+        // Ground Speed Cap: Strictly clamp ground velocity to current stance's maxSpeed
+        const float groundSpeed = next.velocity.Length2D();
+        if (groundSpeed > maxSpeed) {
+            const float scale = maxSpeed / groundSpeed;
+            next.velocity.x *= scale;
+            next.velocity.y *= scale;
+        }
     } else {
-        Accelerate(next.velocity, wishDir, wishSpeed, MovementConfig::AIR_ACCEL_CLAMP, dt);
+        // Authentic Source / Counter-Strike Air Movement:
+        // In the air, wishSpeed is capped to a small value (CS: 30 ups -> ~0.76 m/s).
+        // This allows responsive air steering/strafing without gaining uncapped forward speed!
+        constexpr float AIR_MAX_WISH_SPEED = 0.76f;
+        const float airWishSpeed = std::min(wishSpeed, AIR_MAX_WISH_SPEED);
+        Accelerate(next.velocity, wishDir, airWishSpeed, MovementConfig::AIR_ACCEL_CLAMP, dt);
         next.velocity.z -= MovementConfig::GRAVITY * dt;
     }
 
@@ -275,6 +288,18 @@ PlayerStateHot StepPlayer(
         }
     }
 
+    // Global Tactical Hard Velocity Cap:
+    // When on ground, clamp to current stance maxSpeed.
+    // When in air, preserve full running momentum (MAX_RUN_SPEED) even when crouching mid-air (crouch-jump),
+    // but prevent any glitch/slope-slide from exceeding MAX_RUN_SPEED.
+    const float horizSpeed = next.velocity.Length2D();
+    const float hardCap = next.onGround ? maxSpeed : MovementConfig::MAX_RUN_SPEED;
+    if (horizSpeed > hardCap) {
+        const float scale = hardCap / horizSpeed;
+        next.velocity.x *= scale;
+        next.velocity.y *= scale;
+    }
+
     // 7. Update Status Flags
     if (next.onGround) {
         next.flags |= PlayerFlags::ON_GROUND;
@@ -302,6 +327,87 @@ PlayerStateHot StepPlayer(
     // 9. Recoil recovery decay is handled by simulation::ApplyRecoilRecovery() in WeaponSystem.
 
     return next;
+}
+
+HitboxSet BuildHitboxes(const PlayerStateHot& state) noexcept {
+    HitboxSet set{};
+
+    constexpr float DEG2RAD = 3.14159265358979323846f / 180.0f;
+    const float yawRad   = state.viewAngles.y * DEG2RAD;
+    const float pitchRad = state.viewAngles.x * DEG2RAD;
+
+    // Body Orientation Basis Axes
+    const Vec3 forward{std::cos(yawRad), std::sin(yawRad), 0.0f};
+    const Vec3 right{std::sin(yawRad), -std::cos(yawRad), 0.0f};
+    const Vec3 up{0.0f, 0.0f, 1.0f};
+
+    // Stance scale (crouch compression)
+    const bool isCrouched = (state.flags & PlayerFlags::DUCKING) != 0;
+    const float heightScale = isCrouched ? 0.75f : 1.0f;
+
+    // 1. Head Hitbox (Oriented with both pitch and yaw)
+    {
+        OBB& head = set.bones[static_cast<size_t>(HitboxBone::Head)];
+        const float headZOffset = isCrouched ? 0.48f : 0.68f;
+        head.center = state.position + up * headZOffset;
+        head.extents = Vec3{0.14f, 0.14f, 0.16f};
+
+        // Pitch-oriented head axes
+        const Vec3 headForward{
+            std::cos(yawRad) * std::cos(pitchRad),
+            std::sin(yawRad) * std::cos(pitchRad),
+            std::sin(pitchRad)
+        };
+        head.axes[0] = headForward.Normalized();
+        head.axes[1] = right;
+        head.axes[2] = head.axes[1].Cross(head.axes[0]).Normalized();
+    }
+
+    // 2. Chest / Upper Torso Hitbox
+    {
+        OBB& chest = set.bones[static_cast<size_t>(HitboxBone::Chest)];
+        const float chestZOffset = isCrouched ? 0.22f : 0.32f;
+        chest.center = state.position + up * chestZOffset;
+        chest.extents = Vec3{0.18f, 0.24f, 0.18f * heightScale};
+        chest.axes[0] = forward;
+        chest.axes[1] = right;
+        chest.axes[2] = up;
+    }
+
+    // 3. Pelvis / Lower Torso Hitbox
+    {
+        OBB& pelvis = set.bones[static_cast<size_t>(HitboxBone::Pelvis)];
+        const float pelvisZOffset = isCrouched ? 0.02f : 0.04f;
+        pelvis.center = state.position + up * pelvisZOffset;
+        pelvis.extents = Vec3{0.17f, 0.22f, 0.14f * heightScale};
+        pelvis.axes[0] = forward;
+        pelvis.axes[1] = right;
+        pelvis.axes[2] = up;
+    }
+
+    // 4. Arms Hitbox
+    {
+        OBB& arms = set.bones[static_cast<size_t>(HitboxBone::Arms)];
+        const float armsZOffset = isCrouched ? 0.18f : 0.26f;
+        arms.center = state.position + up * armsZOffset;
+        arms.extents = Vec3{0.18f, 0.38f, 0.18f * heightScale};
+        arms.axes[0] = forward;
+        arms.axes[1] = right;
+        arms.axes[2] = up;
+    }
+
+    // 5. Legs Hitbox
+    {
+        OBB& legs = set.bones[static_cast<size_t>(HitboxBone::Legs)];
+        const float legsZOffset = isCrouched ? -0.35f : -0.48f;
+        legs.center = state.position + up * legsZOffset;
+        legs.extents = Vec3{0.20f, 0.24f, 0.38f * heightScale};
+        legs.axes[0] = forward;
+        legs.axes[1] = right;
+        legs.axes[2] = up;
+    }
+
+    return set;
 }
 
 } // namespace simulation

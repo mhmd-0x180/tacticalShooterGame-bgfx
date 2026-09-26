@@ -201,7 +201,7 @@ void NetworkClient::HandleSnapshotPacket(const uint8_t* data, size_t sizeBytes) 
     const uint32_t lastAckSeq = reader.ReadBits(32);
     m_lastAckSeq = lastAckSeq;
     const uint32_t serverTick = reader.ReadBits(32);
-    (void)serverTick;
+    m_lastServerTick = serverTick;
 
     // Decode authoritative PlayerStateHot fields
     simulation::PlayerStateHot authState{};
@@ -286,6 +286,8 @@ void NetworkClient::HandleSnapshotPacket(const uint8_t* data, size_t sizeBytes) 
             remoteState.velocity.z = std::bit_cast<float>(reader.ReadBits(32));
             remoteState.viewAngles.x = std::bit_cast<float>(reader.ReadBits(32));
             remoteState.viewAngles.y = std::bit_cast<float>(reader.ReadBits(32));
+            remoteState.recoilPitch  = std::bit_cast<float>(reader.ReadBits(32));
+            remoteState.recoilYaw    = std::bit_cast<float>(reader.ReadBits(32));
             remoteState.flags    = reader.ReadBits(32);
             remoteState.health   = static_cast<int16_t>(reader.ReadBits(16));
             remoteState.armor    = static_cast<int16_t>(reader.ReadBits(16));

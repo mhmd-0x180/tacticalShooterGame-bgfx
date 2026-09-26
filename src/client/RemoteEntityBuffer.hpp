@@ -102,11 +102,26 @@ private:
 };
 
 // -----------------------------------------------------------------------------
+// Remote Entity Shot Event
+// -----------------------------------------------------------------------------
+struct RemoteShotEvent {
+    uint32_t         entityId{0};
+    uint32_t         serverTick{0};
+    simulation::Vec3 position{0.0f, 0.0f, 0.0f};
+    simulation::Vec2 viewAngles{0.0f, 0.0f};
+    simulation::Vec2 fireAngles{0.0f, 0.0f};
+    float            recoilPitch{0.0f};
+    float            recoilYaw{0.0f};
+    uint32_t         flags{0};
+};
+
+// -----------------------------------------------------------------------------
 // RemoteEntityManager: Multi-Entity Coordinator & Time Synchronizer
 // -----------------------------------------------------------------------------
 class RemoteEntityManager {
 public:
     static constexpr size_t MAX_REMOTE_ENTITIES = 16;
+    static constexpr size_t MAX_PENDING_SHOTS   = 32;
 
     RemoteEntityManager() noexcept = default;
 
@@ -160,16 +175,38 @@ public:
         }
     }
 
+    /// Consumes all pending shot events and clears the queue
+    template <typename Func>
+    void ConsumePendingShots(Func&& func) {
+        for (size_t i = 0; i < m_pendingShotCount; ++i) {
+            func(m_pendingShots[i]);
+        }
+        m_pendingShotCount = 0;
+    }
+
+    /// Read-only access to entity slots
+    template <typename Func>
+    void ForEachSlot(Func&& func) {
+        for (auto& slot : m_slots) {
+            if (slot.active) {
+                func(slot.entityId, slot.buffer);
+            }
+        }
+    }
+
 private:
     struct EntitySlot {
         uint32_t           entityId{0};
         bool               active{false};
+        uint32_t           lastFiredTick{0};
         RemoteEntityBuffer buffer{};
     };
 
-    std::array<EntitySlot, MAX_REMOTE_ENTITIES> m_slots{};
-    float                                       m_estimatedServerTime{0.0f};
-    bool                                        m_timeInitialized{false};
+    std::array<EntitySlot, MAX_REMOTE_ENTITIES>       m_slots{};
+    std::array<RemoteShotEvent, MAX_PENDING_SHOTS>   m_pendingShots{};
+    size_t                                           m_pendingShotCount{0};
+    float                                            m_estimatedServerTime{0.0f};
+    bool                                             m_timeInitialized{false};
 };
 
 } // namespace client

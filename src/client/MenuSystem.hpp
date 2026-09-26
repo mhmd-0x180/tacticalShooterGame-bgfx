@@ -39,13 +39,29 @@ struct DebugTabModel {
     bool showTelemetry{true};
     bool showNetGhost{false};
     bool showNetTimeline{false};
-    bool dumpTick{false};
+    bool dumpTick{true};
     bool showCollision{false};
     bool drawBulletTracer{true};
     bool drawBulletImpact{true};
     bool svCheats{false};
     float fakePing{0.0f};
     float fakeLoss{0.0f};
+};
+
+/// Fully functional data model for the Audio tab
+struct AudioTabModel {
+    float masterVolume{1.0f};
+    float sfxVolume{1.0f};
+    float weaponVolume{1.0f};
+    float footstepVolume{1.0f};
+    float uiVolume{1.0f};
+    float ambientVolume{1.0f};
+    int   masterPercent{100};
+    int   sfxPercent{100};
+    int   weaponPercent{100};
+    int   footstepPercent{100};
+    int   uiPercent{100};
+    int   ambientPercent{100};
 };
 
 class MenuSystem {
@@ -80,12 +96,16 @@ public:
     /// Route SDL3 events; returns true if event was consumed (menu is open or ESC toggled)
     [[nodiscard]] bool ProcessEvent(const SDL_Event& event) noexcept;
 
-    /// Per-frame update: conditional on menu being open, syncs DebugTabModel only when active
+    /// Per-frame update: conditional on menu being open, syncs models only when active
     void Update() noexcept;
 
     /// Bidirectional sync with ConsoleVariables.hpp registry
     void SyncDebugModelFromCVars() noexcept;
     void SyncDebugModelToCVars() noexcept;
+
+    /// Audio sync with AudioSystem and ConsoleVariables.hpp
+    void SyncAudioModelFromCVars() noexcept;
+    void SyncAudioModelToCVars() noexcept;
 
     /// Clean application quit requested via UI shell
     void RequestQuit() noexcept;
@@ -105,6 +125,7 @@ private:
     bool                                m_quitRequested{false};
 
     DebugTabModel                       m_debugModel{};
+    AudioTabModel                       m_audioModel{};
 };
 
 } // namespace client

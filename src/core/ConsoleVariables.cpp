@@ -15,7 +15,7 @@ REGISTER_CVAR(cl_drawhitboxes, false, CVAR_CHEAT, "Toggles rendering of OBB bone
 REGISTER_CVAR(cl_showtelemetry, true, CVAR_ARCHIVE, "Toggles HUD performance, networking, and coordinate telemetry overlay");
 REGISTER_CVAR(cl_shownetghost, false, CVAR_CHEAT, "Renders authoritative server position/capsule ghost wireframe");
 REGISTER_CVAR(cl_shownettimeline, false, CVAR_ARCHIVE, "Renders real-time command/snapshot timeline bar on HUD");
-REGISTER_CVAR(net_dumptick, false, CVAR_ARCHIVE, "Dumps a detailed trace log of state comparisons upon prediction mismatch");
+REGISTER_CVAR(net_dumptick, true, CVAR_ARCHIVE, "Dumps a detailed trace log of state comparisons upon prediction mismatch");
 REGISTER_CVAR(net_fakeping, 0.0f, CVAR_CHEAT, "Delays packet dispatch by N ms in debug builds");
 REGISTER_CVAR(net_fakeloss, 0.0f, CVAR_CHEAT, "Drops X% of incoming/outgoing UDP packets");
 REGISTER_CVAR(r_showCollision, false, CVAR_CHEAT, "Draws static map collision world wireframe geometry");
@@ -26,6 +26,12 @@ REGISTER_CVAR(r_map_scale, 1.0f, CVAR_ARCHIVE, "Map unit scale multiplier (defau
 REGISTER_CVAR(r_map_name, "", CVAR_ARCHIVE, "Specific map filename to load from assets/maps/ (empty = auto-load all)");
 REGISTER_CVAR(cl_infinite_ammo, true, CVAR_NONE, "Enables infinite magazine and reserve ammo for weapons testing");
 REGISTER_CVAR(r_api, "dx11", CVAR_ARCHIVE, "Graphics backend API: dx11, dx12, or vulkan");
+REGISTER_CVAR(volume_master, 1.0f, CVAR_ARCHIVE, "Master audio output volume [0.0 - 1.0]");
+REGISTER_CVAR(volume_sfx, 1.0f, CVAR_ARCHIVE, "General sound effects volume [0.0 - 1.0]");
+REGISTER_CVAR(volume_weapon, 1.0f, CVAR_ARCHIVE, "Weapon firing and reload sounds volume [0.0 - 1.0]");
+REGISTER_CVAR(volume_footstep, 1.0f, CVAR_ARCHIVE, "Player and remote footsteps volume [0.0 - 1.0]");
+REGISTER_CVAR(volume_ui, 1.0f, CVAR_ARCHIVE, "User interface and click sounds volume [0.0 - 1.0]");
+REGISTER_CVAR(volume_ambient, 1.0f, CVAR_ARCHIVE, "Ambient environmental audio volume [0.0 - 1.0]");
 
 // -----------------------------------------------------------------------------
 // 2. CVar Implementation

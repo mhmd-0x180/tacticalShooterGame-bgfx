@@ -4,6 +4,7 @@
 #include "core/Logger.hpp"
 #include "core/ConsoleVariables.hpp"
 #include "audio/AudioSystem.hpp"
+#include "server/LagCompensator.hpp"
 
 #include <iostream>
 #include <algorithm>
@@ -145,23 +146,56 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
     m_weaponFeedback.SetBgfxRenderer(&m_bgfxRenderer);
     m_weaponFeedback.SetHudOverlay(&m_hudOverlay);
     m_weaponFeedback.SetCollisionWorld(&m_collisionWorld);
+    m_weaponFeedback.SetRemoteEntityManager(&m_networkClient.GetRemoteEntityManager());
     m_weaponFeedback.Initialize(simulation::CreateInitialWeaponState(m_currentWeapon));
 
-    // 5. Initialize Real-Time Audio Subsystem (Core 2) & Pre-Load Weapon Sounds
+    // 5. Initialize Real-Time Audio Subsystem (Core 2) & Scan SFX Folder for Audio Files (.wav, .mp3, .flac)
     audio::AudioSystem::Get().Initialize();
-    const std::string sfxPaths[] = {
-        "assets/audio/sfx/556 Single MP3.mp3",
-        "bin/assets/audio/sfx/556 Single MP3.mp3",
-        "../assets/audio/sfx/556 Single MP3.mp3",
-        "../../assets/audio/sfx/556 Single MP3.mp3",
-        "../../../assets/audio/sfx/556 Single MP3.mp3"
+
+    m_availableSounds.clear();
+
+    const std::string audioFolderCandidates[] = {
+        "assets/audio/sfx",
+        "bin/assets/audio/sfx",
+        "../assets/audio/sfx",
+        "../../assets/audio/sfx",
+        "../../../assets/audio/sfx"
     };
-    for (const auto& path : sfxPaths) {
-        if (std::filesystem::exists(path)) {
-            audio::AudioSystem::Get().LoadSoundFromFile(audio::SoundId::WeaponPhantomFire, path);
-            audio::AudioSystem::Get().LoadSoundFromFile(audio::SoundId::WeaponVandalFire, path);
+
+    std::string sfxDir = "";
+    for (const auto& candidate : audioFolderCandidates) {
+        if (std::filesystem::exists(candidate) && std::filesystem::is_directory(candidate)) {
+            sfxDir = candidate;
             break;
         }
+    }
+
+    if (!sfxDir.empty()) {
+        uint32_t soundIdCounter = static_cast<uint32_t>(audio::SoundId::Gunshot22LR);
+        for (const auto& entry : std::filesystem::directory_iterator(sfxDir)) {
+            if (!entry.is_regular_file()) continue;
+
+            const auto ext = entry.path().extension().string();
+            // Accept .wav, .mp3, .flac
+            if (ext == ".wav" || ext == ".WAV" || ext == ".mp3" || ext == ".MP3" || ext == ".flac" || ext == ".FLAC") {
+                const std::string filePath = entry.path().string();
+                const std::string stemName = entry.path().stem().string();
+                const audio::SoundId dynamicId = static_cast<audio::SoundId>(soundIdCounter++);
+
+                if (audio::AudioSystem::Get().LoadSoundFromFile(dynamicId, filePath)) {
+                    // Allocate persistent display name string
+                    static std::vector<std::string> s_soundNames;
+                    s_soundNames.push_back(stemName);
+                    m_availableSounds.push_back({ dynamicId, s_soundNames.back().c_str() });
+                    LOG_INFO(core::LogCategory::Resource, "ClientApp: Loaded SFX sound '{}'", filePath);
+                }
+            }
+        }
+    }
+
+    if (!m_availableSounds.empty()) {
+        m_selectedSoundIndex = 0;
+        m_weaponFeedback.SetCustomFireSound(m_availableSounds[m_selectedSoundIndex].id);
     }
 
     // 6. Load Map & Geometry Assets via GltfLoader
@@ -441,6 +475,10 @@ void ClientApp::ProcessInput(float dt) noexcept {
                 ToggleFullscreen();
             } else if (ev.key.key == SDLK_F10) {
                 ToggleBorderless();
+            } else if (ev.key.key == SDLK_RIGHT || ev.key.key == SDLK_UP) {
+                NextWeaponSound();
+            } else if (ev.key.key == SDLK_LEFT || ev.key.key == SDLK_DOWN) {
+                PrevWeaponSound();
             }
         }
 
@@ -484,40 +522,16 @@ void ClientApp::UpdateSimulation(float frameTime) noexcept {
         m_latchedButtons = 0;
 
         m_currentCmd.sequenceNumber = ++m_cmdSequence;
-        m_currentCmd.clientTick     = m_clientTick;
+        if (m_networkClient.IsConnected() && m_networkClient.GetLastServerTick() > 0) {
+            m_currentCmd.clientTick = (m_networkClient.GetLastServerTick() >= 2) ? (m_networkClient.GetLastServerTick() - 2) : m_networkClient.GetLastServerTick();
+        } else {
+            m_currentCmd.clientTick = m_clientTick;
+        }
         m_currentCmd.pitch          = m_cameraPitch;
         m_currentCmd.yaw            = m_cameraYaw;
         m_currentCmd.buttons        = buttons;
         m_currentCmd.moveForward    = static_cast<int8_t>(std::clamp(moveFwd, -127.0f, 127.0f));
         m_currentCmd.moveRight      = static_cast<int8_t>(std::clamp(moveRight, -127.0f, 127.0f));
-        m_currentCmd._padding       = 0;
-
-        const simulation::FireResult fireRes = m_weaponFeedback.PredictTick(
-            m_currentCmd,
-            m_currentState,
-            m_currentWeapon,
-            m_clientTick,
-            false
-        );
-
-        if (fireRes.didFire) {
-            m_currentState.recoilPitch += fireRes.recoilPitchDelta;
-            m_currentState.recoilYaw   += fireRes.recoilYawDelta;
-            m_vmRecoilKick.z += 0.018f; // Kick backward along view
-            m_vmRecoilKick.y += 0.008f; // Kick slightly upward
-        }
-
-        simulation::ApplyRecoilRecovery(
-            m_currentState,
-            m_weaponFeedback.GetLocalState(),
-            m_currentWeapon,
-            m_clientTick,
-            simulation::TICK_DELTA
-        );
-
-        m_currentState.viewAngles = simulation::Vec2{m_cameraPitch, m_cameraYaw};
-        m_previousState = m_currentState;
-
         if (m_freeCamMode) {
             // Free Fly Mode: 6-DOF fly camera along look direction, no gravity or collision
             constexpr float DEG2RAD_SIM = 3.14159265358979323846f / 180.0f;
@@ -552,11 +566,7 @@ void ClientApp::UpdateSimulation(float frameTime) noexcept {
             m_currentState.onGround  = false;
         } else if (m_networkClient.IsConnected()) {
             m_networkClient.SendTickInput(m_currentCmd);
-            const float savedRecoilPitch = m_currentState.recoilPitch;
-            const float savedRecoilYaw   = m_currentState.recoilYaw;
             m_currentState = m_networkClient.PredictLocalTick(m_currentCmd);
-            m_currentState.recoilPitch = savedRecoilPitch;
-            m_currentState.recoilYaw   = savedRecoilYaw;
         } else {
             m_currentState = simulation::StepPlayer(
                 m_currentState,
@@ -565,6 +575,42 @@ void ClientApp::UpdateSimulation(float frameTime) noexcept {
                 simulation::TICK_DELTA
             );
         }
+
+        m_currentState.viewAngles = simulation::Vec2{m_cameraPitch, m_cameraYaw};
+
+        // 2. Weapon Prediction Step (Matches Server Execution: StepPlayer -> StepWeapon -> ApplyRecoilRecovery)
+        const simulation::FireResult fireRes = m_weaponFeedback.PredictTick(
+            m_currentCmd,
+            m_currentState,
+            m_currentWeapon,
+            m_currentCmd.clientTick,
+            false
+        );
+
+        if (fireRes.didFire) {
+            m_currentState.flags |= simulation::PlayerFlags::FIRING;
+            m_currentState.recoilPitch += fireRes.recoilPitchDelta;
+            m_currentState.recoilYaw   += fireRes.recoilYawDelta;
+            m_vmRecoilKick.z += 0.018f; // Kick backward along view
+            m_vmRecoilKick.y += 0.008f; // Kick slightly upward
+        } else {
+            m_currentState.flags &= ~simulation::PlayerFlags::FIRING;
+        }
+
+        simulation::ApplyRecoilRecovery(
+            m_currentState,
+            m_weaponFeedback.GetLocalState(),
+            m_currentWeapon,
+            m_currentCmd.clientTick,
+            simulation::TICK_DELTA
+        );
+
+        // 3. Store full predicted state with recoil and firing flags into prediction history buffer
+        if (m_networkClient.IsConnected()) {
+            m_networkClient.UpdatePredictedState(m_currentCmd.sequenceNumber, m_currentState);
+        }
+
+        m_previousState = m_currentState;
 
         m_telemetryCollector.RecordSimTick(
             std::chrono::duration<float, std::micro>(std::chrono::steady_clock::now() - tickStart).count());
@@ -623,7 +669,7 @@ void ClientApp::UpdateSimulation(float frameTime) noexcept {
     m_vmRecoilKick.z = std::lerp(m_vmRecoilKick.z, 0.0f, kickDecay);
 }
 
-void ClientApp::Render(float renderAlpha) noexcept {
+void ClientApp::Render(float renderAlpha, float dt) noexcept {
     ScopedPhase recordPhase(m_telemetryCollector, CpuPhase::RenderRecord);
 
     // 1. Interpolate View Position & Recoil
@@ -703,6 +749,12 @@ void ClientApp::Render(float renderAlpha) noexcept {
     proj[11] = -1.0f;
     proj[14] = (zNear * zFar) / (zNear - zFar);
 
+    // 3b. Update 3D Audio Listener Position and Orientation vectors
+    const float listenerPos[3] = {eye.x, eye.y, eye.z};
+    const float listenerFwd[3] = {forward.x, forward.y, forward.z};
+    const float listenerUp[3]  = {up.x, up.y, up.z};
+    audio::AudioSystem::Get().SetListener(listenerPos, listenerFwd, listenerUp);
+
     // 4. Begin bgfx Frame
     m_bgfxRenderer.BeginFrame(view, proj);
 
@@ -716,6 +768,79 @@ void ClientApp::Render(float renderAlpha) noexcept {
     {
         ScopedPhase sceneDrawPhase(m_telemetryCollector, CpuPhase::SceneDraw);
         m_bgfxRenderer.DrawModel(m_mapModelHandle, identityWorld);
+
+        // 5b. Process all authoritative remote entity shot events (Tracers, Surface Impacts, 3D Positional Gunfire)
+        m_networkClient.GetRemoteEntityManager().ConsumePendingShots([&](const client::RemoteShotEvent& shot) {
+            constexpr float DEG2RAD_SHOT = 3.14159265358979323846f / 180.0f;
+            const float pitchRadR = shot.fireAngles.x * DEG2RAD_SHOT;
+            const float yawRadR   = shot.fireAngles.y * DEG2RAD_SHOT;
+            const simulation::Vec3 fwdR{
+                std::cos(pitchRadR) * std::cos(yawRadR),
+                std::cos(pitchRadR) * std::sin(yawRadR),
+                std::sin(pitchRadR)
+            };
+            const simulation::Vec3 worldUpVec{0.0f, 0.0f, 1.0f};
+            simulation::Vec3 rgtR = fwdR.Cross(worldUpVec);
+            if (rgtR.LengthSq() < 0.0001f) rgtR = simulation::Vec3{1.0f, 0.0f, 0.0f};
+            else rgtR = rgtR.Normalized();
+            const simulation::Vec3 upR = rgtR.Cross(fwdR).Normalized();
+
+            const float eyeZOffset = (shot.flags & simulation::PlayerFlags::DUCKING)
+                ? (0.70f * 0.70f)
+                : 0.70f;
+            const simulation::Vec3 fireOriginR = shot.position + simulation::Vec3{0.0f, 0.0f, eyeZOffset};
+            const simulation::Vec3 muzzleOriginR = fireOriginR + (rgtR * 0.18f) - (upR * 0.10f) + (fwdR * 0.35f);
+
+            simulation::Vec3 hitPointR = fireOriginR + fwdR * 250.0f;
+            simulation::Vec3 hitNormalR{0.0f, 0.0f, 1.0f};
+            float closestDistR = 250.0f;
+            bool hasHitR = false;
+
+            simulation::RaycastHit worldHitR{};
+            if (m_collisionWorld.Raycast(fireOriginR, fwdR, 250.0f, worldHitR)) {
+                closestDistR = worldHitR.fraction * 250.0f;
+                hitPointR = worldHitR.hitPoint;
+                hitNormalR = worldHitR.hitNormal;
+                hasHitR = true;
+            }
+
+            // Test if remote bullet hit local player hitboxes
+            simulation::PlayerStateHot localHot = m_currentState;
+            localHot.position = renderPos;
+            localHot.viewAngles = simulation::Vec2{m_cameraPitch, m_cameraYaw};
+            const simulation::HitboxSet localHitboxes = simulation::BuildHitboxes(localHot);
+            for (size_t b = 0; b < static_cast<size_t>(simulation::HitboxBone::Count); ++b) {
+                float dist = 0.0f;
+                if (server::LagCompensator::IntersectRayOBB(fireOriginR, fwdR, localHitboxes.bones[b], dist)) {
+                    if (dist < closestDistR) {
+                        closestDistR = dist;
+                        hitPointR = fireOriginR + fwdR * dist;
+                        hitNormalR = (fwdR * -1.0f).Normalized();
+                        hasHitR = true;
+                        // Local player damage sound
+                        audio::AudioSystem::Get().PlaySound2D(audio::SoundId::PlayerDamage, 1.0f, 1.0f, audio::AudioCategory::SFX);
+                    }
+                }
+            }
+
+            // Spawn visual tracer and impact
+            m_weaponFeedback.AddTracer(muzzleOriginR, hitPointR, 0.10f);
+            if (hasHitR) {
+                m_weaponFeedback.AddImpact(hitPointR, hitNormalR, 4.0f);
+            }
+
+            // Play 3D gunshot sound at remote entity's position
+            const float sndPos[3] = {shot.position.x, shot.position.y, shot.position.z};
+            audio::AudioSystem::Get().PlaySound3D(
+                audio::SoundId::WeaponVandalFire,
+                sndPos,
+                1.0f,
+                1.0f,
+                1.0f,
+                50.0f,
+                audio::AudioCategory::Weapon
+            );
+        });
 
         // 6. Draw Remote Player / Bot Characters
         const auto& remoteEntities = m_networkClient.GetRemoteEntityManager();
@@ -736,7 +861,104 @@ void ClientApp::Render(float renderAlpha) noexcept {
                 state.position.x, state.position.y, feetZ, 1.0f
             };
             m_bgfxRenderer.DrawModel(m_characterModelHandle, charWorld);
+
+            // Render 5-Bone Hitboxes for Remote Player / Bot when cl_drawhitboxes is enabled
+            if (core::cl_drawhitboxes.GetBool()) {
+                simulation::PlayerStateHot remoteHot{};
+                remoteHot.position = state.position;
+                remoteHot.viewAngles = state.viewAngles;
+                remoteHot.flags = state.flags;
+
+                const simulation::HitboxSet hitboxes = simulation::BuildHitboxes(remoteHot);
+
+                // Helper lambda to draw an OBB wireframe using PushLine
+                auto drawOBB = [&](const simulation::OBB& obb, uint32_t color) {
+                    const simulation::Vec3 ax = obb.axes[0] * obb.extents.x;
+                    const simulation::Vec3 ay = obb.axes[1] * obb.extents.y;
+                    const simulation::Vec3 az = obb.axes[2] * obb.extents.z;
+
+                    // 8 corners of the OBB
+                    const renderer::Vec3 c0{obb.center.x - ax.x - ay.x - az.x, obb.center.y - ax.y - ay.y - az.y, obb.center.z - ax.z - ay.z - az.z};
+                    const renderer::Vec3 c1{obb.center.x + ax.x - ay.x - az.x, obb.center.y + ax.y - ay.y - az.y, obb.center.z + ax.z - ay.z - az.z};
+                    const renderer::Vec3 c2{obb.center.x + ax.x + ay.x - az.x, obb.center.y + ax.y + ay.y - az.y, obb.center.z + ax.z + ay.z - az.z};
+                    const renderer::Vec3 c3{obb.center.x - ax.x + ay.x - az.x, obb.center.y - ax.y + ay.y - az.y, obb.center.z - ax.z + ay.z - az.z};
+                    const renderer::Vec3 c4{obb.center.x - ax.x - ay.x + az.x, obb.center.y - ax.y - ay.y + az.y, obb.center.z - ax.z - ay.z + az.z};
+                    const renderer::Vec3 c5{obb.center.x + ax.x - ay.x + az.x, obb.center.y + ax.y - ay.y + az.y, obb.center.z + ax.z - ay.z + az.z};
+                    const renderer::Vec3 c6{obb.center.x + ax.x + ay.x + az.x, obb.center.y + ax.y + ay.y + az.y, obb.center.z + ax.z + ay.z + az.z};
+                    const renderer::Vec3 c7{obb.center.x - ax.x + ay.x + az.x, obb.center.y - ax.y + ay.y + az.y, obb.center.z - ax.z + ay.z + az.z};
+
+                    // Bottom 4 edges
+                    m_bgfxRenderer.PushLine(c0, c1, color);
+                    m_bgfxRenderer.PushLine(c1, c2, color);
+                    m_bgfxRenderer.PushLine(c2, c3, color);
+                    m_bgfxRenderer.PushLine(c3, c0, color);
+
+                    // Top 4 edges
+                    m_bgfxRenderer.PushLine(c4, c5, color);
+                    m_bgfxRenderer.PushLine(c5, c6, color);
+                    m_bgfxRenderer.PushLine(c6, c7, color);
+                    m_bgfxRenderer.PushLine(c7, c4, color);
+
+                    // 4 Pillars
+                    m_bgfxRenderer.PushLine(c0, c4, color);
+                    m_bgfxRenderer.PushLine(c1, c5, color);
+                    m_bgfxRenderer.PushLine(c2, c6, color);
+                    m_bgfxRenderer.PushLine(c3, c7, color);
+                };
+
+                // Draw Head (Yellow), Chest (Cyan), Pelvis (Green), Arms (Magenta), Legs (Orange)
+                drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Head)],   0xff00ffff); // Yellow
+                drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Chest)],  0xffffff00); // Cyan
+                drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Pelvis)], 0xff00ff00); // Green
+                drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Arms)],   0xffff00ff); // Magenta
+                drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Legs)],   0xff0080ff); // Orange
+            }
         });
+
+        // 6a. Render Local Player Hitboxes when cl_drawhitboxes is enabled
+        if (core::cl_drawhitboxes.GetBool()) {
+            simulation::PlayerStateHot localHot = m_currentState;
+            localHot.position = renderPos;
+            localHot.viewAngles = simulation::Vec2{m_cameraPitch, m_cameraYaw};
+
+            const simulation::HitboxSet hitboxes = simulation::BuildHitboxes(localHot);
+
+            auto drawOBB = [&](const simulation::OBB& obb, uint32_t color) {
+                const simulation::Vec3 ax = obb.axes[0] * obb.extents.x;
+                const simulation::Vec3 ay = obb.axes[1] * obb.extents.y;
+                const simulation::Vec3 az = obb.axes[2] * obb.extents.z;
+
+                const renderer::Vec3 c0{obb.center.x - ax.x - ay.x - az.x, obb.center.y - ax.y - ay.y - az.y, obb.center.z - ax.z - ay.z - az.z};
+                const renderer::Vec3 c1{obb.center.x + ax.x - ay.x - az.x, obb.center.y + ax.y - ay.y - az.y, obb.center.z + ax.z - ay.z - az.z};
+                const renderer::Vec3 c2{obb.center.x + ax.x + ay.x - az.x, obb.center.y + ax.y + ay.y - az.y, obb.center.z + ax.z + ay.z - az.z};
+                const renderer::Vec3 c3{obb.center.x - ax.x + ay.x - az.x, obb.center.y - ax.y + ay.y - az.y, obb.center.z - ax.z + ay.z - az.z};
+                const renderer::Vec3 c4{obb.center.x - ax.x - ay.x + az.x, obb.center.y - ax.y - ay.y + az.y, obb.center.z - ax.z - ay.z + az.z};
+                const renderer::Vec3 c5{obb.center.x + ax.x - ay.x + az.x, obb.center.y + ax.y - ay.y + az.y, obb.center.z + ax.z - ay.z + az.z};
+                const renderer::Vec3 c6{obb.center.x + ax.x + ay.x + az.x, obb.center.y + ax.y + ay.y + az.y, obb.center.z + ax.z + ay.z + az.z};
+                const renderer::Vec3 c7{obb.center.x - ax.x + ay.x + az.x, obb.center.y - ax.y + ay.y - az.y, obb.center.z - ax.z + ay.z - az.z};
+
+                m_bgfxRenderer.PushLine(c0, c1, color);
+                m_bgfxRenderer.PushLine(c1, c2, color);
+                m_bgfxRenderer.PushLine(c2, c3, color);
+                m_bgfxRenderer.PushLine(c3, c0, color);
+
+                m_bgfxRenderer.PushLine(c4, c5, color);
+                m_bgfxRenderer.PushLine(c5, c6, color);
+                m_bgfxRenderer.PushLine(c6, c7, color);
+                m_bgfxRenderer.PushLine(c7, c4, color);
+
+                m_bgfxRenderer.PushLine(c0, c4, color);
+                m_bgfxRenderer.PushLine(c1, c5, color);
+                m_bgfxRenderer.PushLine(c2, c6, color);
+                m_bgfxRenderer.PushLine(c3, c7, color);
+            };
+
+            drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Head)],   0xff00ffff);
+            drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Chest)],  0xffffff00);
+            drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Pelvis)], 0xff00ff00);
+            drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Arms)],   0xffff00ff);
+            drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Legs)],   0xff0080ff);
+        }
 
         // 6b. Feature 1: Authoritative Server Ghost Visualization (cl_shownetghost 1)
         if (core::cl_shownetghost.GetBool() && m_networkClient.IsConnected()) {
@@ -779,6 +1001,9 @@ void ClientApp::Render(float renderAlpha) noexcept {
                 0xffff00ff // Bright Magenta delta line (R=0xFF, G=0x00, B=0xFF, A=0xFF)
             );
         }
+
+        // 6c. Render Bullet Tracers & Surface Impacts (r_drawbullettracer & r_drawbulletimpact)
+        m_weaponFeedback.RenderVisuals(dt);
     }
 
     // 7. Draw First-Person Weapon (ViewModel)
@@ -989,6 +1214,36 @@ void ClientApp::TeleportToMapCenter() noexcept {
     m_accumulator = 0.0f;
 }
 
+void ClientApp::NextWeaponSound() noexcept {
+    if (m_availableSounds.empty()) return;
+
+    m_selectedSoundIndex = (m_selectedSoundIndex + 1) % m_availableSounds.size();
+    const auto& sound = m_availableSounds[m_selectedSoundIndex];
+    m_weaponFeedback.SetCustomFireSound(sound.id);
+
+    // Play immediate preview of the selected gunshot sound
+    audio::AudioSystem::Get().PlaySound2D(sound.id, 0.85f, 1.0f, audio::AudioCategory::Weapon);
+    std::cout << "[Audio] Switched Weapon Gunshot Sound: [" << (m_selectedSoundIndex + 1) << "/"
+              << m_availableSounds.size() << "] " << sound.name << std::endl;
+}
+
+void ClientApp::PrevWeaponSound() noexcept {
+    if (m_availableSounds.empty()) return;
+
+    if (m_selectedSoundIndex == 0) {
+        m_selectedSoundIndex = m_availableSounds.size() - 1;
+    } else {
+        --m_selectedSoundIndex;
+    }
+    const auto& sound = m_availableSounds[m_selectedSoundIndex];
+    m_weaponFeedback.SetCustomFireSound(sound.id);
+
+    // Play immediate preview of the selected gunshot sound
+    audio::AudioSystem::Get().PlaySound2D(sound.id, 0.85f, 1.0f, audio::AudioCategory::Weapon);
+    std::cout << "[Audio] Switched Weapon Gunshot Sound: [" << (m_selectedSoundIndex + 1) << "/"
+              << m_availableSounds.size() << "] " << sound.name << std::endl;
+}
+
 void ClientApp::Run() noexcept {
     using Clock = std::chrono::steady_clock;
     m_telemetryCollector.SetFpsLimit(m_fpsLimit);
@@ -1085,7 +1340,7 @@ void ClientApp::Run() noexcept {
 
         // 5. Render Interpolation
         const float renderAlpha = std::clamp(m_accumulator / simulation::TICK_DELTA, 0.0f, 1.0f);
-        Render(renderAlpha);
+        Render(renderAlpha, frameTime);
 
         // 6. Frame Limiter
         if (m_fpsLimit > 0) {

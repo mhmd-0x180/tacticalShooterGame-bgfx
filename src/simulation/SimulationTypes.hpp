@@ -104,6 +104,7 @@ namespace PlayerFlags {
     inline constexpr uint32_t DEAD       = 1 << 2;
     inline constexpr uint32_t DEFUSING   = 1 << 3;
     inline constexpr uint32_t PLANTING   = 1 << 4;
+    inline constexpr uint32_t FIRING     = 1 << 5;
 }
 
 // -----------------------------------------------------------------------------

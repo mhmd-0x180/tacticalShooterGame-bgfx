@@ -326,7 +326,7 @@ void TelemetryHUD::UpdateNavigation(
         std::snprintf(buf, sizeof(buf), "Speed:%.0f | WASD:Fly | Spc/Ctrl:Z | Shift:Turbo | Wheel", flySpeed);
         m_navControls = buf;
     } else {
-        m_navControls = "WASD:Walk | Space:Jump | Ctrl:Duck | V:Free Fly";
+        m_navControls = "WASD:Walk | Space:Jump | Ctrl:Duck | V:FreeCam | < >:SFX";
     }
 
     if (m_dataModelHandle) {

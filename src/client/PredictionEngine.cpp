@@ -57,6 +57,17 @@ const simulation::PlayerStateHot& PredictionEngine::PredictTick(
     return m_predictedState;
 }
 
+void PredictionEngine::UpdatePredictedState(
+    uint32_t sequence,
+    const simulation::PlayerStateHot& updatedState
+) noexcept {
+    m_predictedState = updatedState;
+    PredictionEntry& entry = m_history[sequence];
+    if (entry.valid && entry.sequence == sequence) {
+        entry.predictedState = updatedState;
+    }
+}
+
 void PredictionEngine::OnServerSnapshotReceived(
     const simulation::PlayerStateHot& authoritativeState,
     uint32_t ackSequence,
@@ -125,12 +136,20 @@ void PredictionEngine::OnServerSnapshotReceived(
         for (uint32_t seq = ackSequence + 1; seq <= m_latestSequence; ++seq) {
             PredictionEntry& pending = m_history[seq];
             if (pending.valid && pending.sequence == seq) {
+                const float prevRecoilPitch = pending.predictedState.recoilPitch;
+                const float prevRecoilYaw   = pending.predictedState.recoilYaw;
+                const uint32_t prevFlags    = pending.predictedState.flags;
+
                 replayState = simulation::StepPlayer(
                     replayState,
                     pending.cmd,
                     world,
                     simulation::TICK_DELTA
                 );
+                replayState.recoilPitch = prevRecoilPitch;
+                replayState.recoilYaw   = prevRecoilYaw;
+                replayState.flags       = prevFlags;
+
                 // Update historical predicted state for future rollbacks
                 pending.predictedState = replayState;
             }

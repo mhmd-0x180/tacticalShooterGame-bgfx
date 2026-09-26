@@ -62,7 +62,7 @@ public:
 private:
     void ProcessInput(float dt) noexcept;
     void UpdateSimulation(float frameTime) noexcept;
-    void Render(float renderAlpha) noexcept;
+    void Render(float renderAlpha, float dt) noexcept;
     void HandleResize(int newWidth, int newHeight) noexcept;
     void ToggleFpsLock() noexcept;
     void ToggleMsaa() noexcept;
@@ -70,6 +70,8 @@ private:
     void ToggleMipmaps() noexcept;
     void ToggleFullscreen() noexcept;
     void ToggleBorderless() noexcept;
+    void NextWeaponSound() noexcept;
+    void PrevWeaponSound() noexcept;
 
     enum class WindowMode {
         Windowed = 0,
@@ -118,8 +120,14 @@ private:
     };
     simulation::CollisionWorld          m_collisionWorld{};
     NetworkClient                       m_networkClient{};
-    simulation::WeaponDef               m_currentWeapon{simulation::G_WEAPON_DESERT_EAGLE};
+    simulation::WeaponDef               m_currentWeapon{simulation::G_WEAPON_RIFLE};
     client::WeaponFeedback              m_weaponFeedback{};
+    struct SoundProfile {
+        audio::SoundId id;
+        const char* name;
+    };
+    std::vector<SoundProfile>           m_availableSounds{};
+    size_t                              m_selectedSoundIndex{0};
 
     // RmlUi 2D HUD Subsystem
     renderer::RmlUiSystemInterface      m_rmlSystemInterface{};

@@ -5,6 +5,7 @@
 //
 
 #include "MenuSystem.hpp"
+#include "client/audio/AudioSystem.hpp"
 
 #include <cmath>
 #include <format>
@@ -188,8 +189,25 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
         debugHandle.RegisterMember("fakeLoss", &DebugTabModel::fakeLoss);
     }
 
-    // Bind debug model and current_tab variable
+    // Register AudioTabModel struct members
+    if (auto audioHandle = constructor.RegisterStruct<AudioTabModel>()) {
+        audioHandle.RegisterMember("masterVolume", &AudioTabModel::masterVolume);
+        audioHandle.RegisterMember("sfxVolume", &AudioTabModel::sfxVolume);
+        audioHandle.RegisterMember("weaponVolume", &AudioTabModel::weaponVolume);
+        audioHandle.RegisterMember("footstepVolume", &AudioTabModel::footstepVolume);
+        audioHandle.RegisterMember("uiVolume", &AudioTabModel::uiVolume);
+        audioHandle.RegisterMember("ambientVolume", &AudioTabModel::ambientVolume);
+        audioHandle.RegisterMember("masterPercent", &AudioTabModel::masterPercent);
+        audioHandle.RegisterMember("sfxPercent", &AudioTabModel::sfxPercent);
+        audioHandle.RegisterMember("weaponPercent", &AudioTabModel::weaponPercent);
+        audioHandle.RegisterMember("footstepPercent", &AudioTabModel::footstepPercent);
+        audioHandle.RegisterMember("uiPercent", &AudioTabModel::uiPercent);
+        audioHandle.RegisterMember("ambientPercent", &AudioTabModel::ambientPercent);
+    }
+
+    // Bind models and current_tab variable
     constructor.Bind("debug", &m_debugModel);
+    constructor.Bind("audio", &m_audioModel);
     constructor.Bind("current_tab", &m_currentTab);
 
     // Bind event callbacks for navigation and quit
@@ -212,6 +230,12 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
                                                        [[maybe_unused]] Rml::Event& ev,
                                                        [[maybe_unused]] const Rml::VariantList& args) {
         SyncDebugModelToCVars();
+    });
+
+    constructor.BindEventCallback("sync_audio", [this]([[maybe_unused]] Rml::DataModelHandle model,
+                                                       [[maybe_unused]] Rml::Event& ev,
+                                                       [[maybe_unused]] const Rml::VariantList& args) {
+        SyncAudioModelToCVars();
     });
 
     m_dataModelHandle = constructor.GetModelHandle();
@@ -295,6 +319,8 @@ void MenuSystem::Show() noexcept {
 
     if (m_currentTab == "debug") {
         SyncDebugModelFromCVars();
+    } else if (m_currentTab == "audio") {
+        SyncAudioModelFromCVars();
     }
 
     LOG_INFO(core::LogCategory::Render, "[MenuSystem] Opened menu shell.");
@@ -352,6 +378,8 @@ void MenuSystem::SetTab(const std::string& tabName) noexcept {
 
     if (tabName == "debug") {
         SyncDebugModelFromCVars();
+    } else if (tabName == "audio") {
+        SyncAudioModelFromCVars();
     }
 }
 
@@ -450,9 +478,97 @@ void MenuSystem::Update() noexcept {
 // ─────────────────────────────────────────────────────────────────────────────
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Audio Tab Implementation
-// Not yet wired to a backing system — UI only, functional wiring is future work.
+// Audio Tab Implementation (Fully Functional Audio & CVar Volume Sync)
 // ─────────────────────────────────────────────────────────────────────────────
+
+void MenuSystem::SyncAudioModelFromCVars() noexcept {
+    auto* cvarMaster   = core::FindCVar("volume_master");
+    auto* cvarSfx      = core::FindCVar("volume_sfx");
+    auto* cvarWeapon   = core::FindCVar("volume_weapon");
+    auto* cvarFootstep = core::FindCVar("volume_footstep");
+    auto* cvarUi       = core::FindCVar("volume_ui");
+    auto* cvarAmbient  = core::FindCVar("volume_ambient");
+
+    const float vm = cvarMaster   ? cvarMaster->GetFloat()   : 1.0f;
+    const float vs = cvarSfx      ? cvarSfx->GetFloat()      : 1.0f;
+    const float vw = cvarWeapon   ? cvarWeapon->GetFloat()   : 1.0f;
+    const float vf = cvarFootstep ? cvarFootstep->GetFloat() : 1.0f;
+    const float vu = cvarUi       ? cvarUi->GetFloat()       : 1.0f;
+    const float va = cvarAmbient  ? cvarAmbient->GetFloat()  : 1.0f;
+
+    bool changed = false;
+    if (std::abs(m_audioModel.masterVolume - vm) > 0.001f) {
+        m_audioModel.masterVolume = vm;
+        m_audioModel.masterPercent = static_cast<int>(std::round(vm * 100.0f));
+        changed = true;
+    }
+    if (std::abs(m_audioModel.sfxVolume - vs) > 0.001f) {
+        m_audioModel.sfxVolume = vs;
+        m_audioModel.sfxPercent = static_cast<int>(std::round(vs * 100.0f));
+        changed = true;
+    }
+    if (std::abs(m_audioModel.weaponVolume - vw) > 0.001f) {
+        m_audioModel.weaponVolume = vw;
+        m_audioModel.weaponPercent = static_cast<int>(std::round(vw * 100.0f));
+        changed = true;
+    }
+    if (std::abs(m_audioModel.footstepVolume - vf) > 0.001f) {
+        m_audioModel.footstepVolume = vf;
+        m_audioModel.footstepPercent = static_cast<int>(std::round(vf * 100.0f));
+        changed = true;
+    }
+    if (std::abs(m_audioModel.uiVolume - vu) > 0.001f) {
+        m_audioModel.uiVolume = vu;
+        m_audioModel.uiPercent = static_cast<int>(std::round(vu * 100.0f));
+        changed = true;
+    }
+    if (std::abs(m_audioModel.ambientVolume - va) > 0.001f) {
+        m_audioModel.ambientVolume = va;
+        m_audioModel.ambientPercent = static_cast<int>(std::round(va * 100.0f));
+        changed = true;
+    }
+
+    if (changed && m_dataModelHandle) {
+        m_dataModelHandle.DirtyVariable("audio");
+    }
+}
+
+void MenuSystem::SyncAudioModelToCVars() noexcept {
+    // Clamp volumes to [0.0, 1.0]
+    m_audioModel.masterVolume   = std::clamp(m_audioModel.masterVolume, 0.0f, 1.0f);
+    m_audioModel.sfxVolume      = std::clamp(m_audioModel.sfxVolume, 0.0f, 1.0f);
+    m_audioModel.weaponVolume   = std::clamp(m_audioModel.weaponVolume, 0.0f, 1.0f);
+    m_audioModel.footstepVolume = std::clamp(m_audioModel.footstepVolume, 0.0f, 1.0f);
+    m_audioModel.uiVolume       = std::clamp(m_audioModel.uiVolume, 0.0f, 1.0f);
+    m_audioModel.ambientVolume  = std::clamp(m_audioModel.ambientVolume, 0.0f, 1.0f);
+
+    m_audioModel.masterPercent   = static_cast<int>(std::round(m_audioModel.masterVolume * 100.0f));
+    m_audioModel.sfxPercent      = static_cast<int>(std::round(m_audioModel.sfxVolume * 100.0f));
+    m_audioModel.weaponPercent   = static_cast<int>(std::round(m_audioModel.weaponVolume * 100.0f));
+    m_audioModel.footstepPercent = static_cast<int>(std::round(m_audioModel.footstepVolume * 100.0f));
+    m_audioModel.uiPercent       = static_cast<int>(std::round(m_audioModel.uiVolume * 100.0f));
+    m_audioModel.ambientPercent  = static_cast<int>(std::round(m_audioModel.ambientVolume * 100.0f));
+
+    // Update AudioSystem backend categories
+    audio::AudioSystem::Get().SetMasterVolume(m_audioModel.masterVolume);
+    audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::SFX, m_audioModel.sfxVolume);
+    audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::Weapon, m_audioModel.weaponVolume);
+    audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::Footstep, m_audioModel.footstepVolume);
+    audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::UI, m_audioModel.uiVolume);
+    audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::Ambient, m_audioModel.ambientVolume);
+
+    // Sync to CVars
+    if (auto* cvar = core::FindCVar("volume_master"))   cvar->SetFloat(m_audioModel.masterVolume);
+    if (auto* cvar = core::FindCVar("volume_sfx"))      cvar->SetFloat(m_audioModel.sfxVolume);
+    if (auto* cvar = core::FindCVar("volume_weapon"))   cvar->SetFloat(m_audioModel.weaponVolume);
+    if (auto* cvar = core::FindCVar("volume_footstep")) cvar->SetFloat(m_audioModel.footstepVolume);
+    if (auto* cvar = core::FindCVar("volume_ui"))       cvar->SetFloat(m_audioModel.uiVolume);
+    if (auto* cvar = core::FindCVar("volume_ambient"))  cvar->SetFloat(m_audioModel.ambientVolume);
+
+    if (m_dataModelHandle) {
+        m_dataModelHandle.DirtyVariable("audio");
+    }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Controls Tab Implementation

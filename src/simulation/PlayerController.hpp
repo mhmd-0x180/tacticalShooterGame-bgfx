@@ -11,13 +11,13 @@ namespace simulation {
 namespace MovementConfig {
     inline constexpr float STOP_SPEED       = 1.90f;   // Crisp counter-strafe threshold (CS:GO / CS2 stopSpeed)
     inline constexpr float FRICTION         = 6.5f;    // Snappy, grounded friction (no sliding/skating)
-    inline constexpr float GROUND_ACCEL     = 7.0f;    // Immediate, responsive acceleration
+    inline constexpr float GROUND_ACCEL     = 6.0f;    // Immediate, responsive acceleration
     inline constexpr float AIR_ACCEL_CLAMP  = 1.2f;    // Tight air control without floatiness
     inline constexpr float MAX_RUN_SPEED    = 5.80f;   // Tactical run speed (~20.8 km/h, matches CS knife/pistol run speed)
     inline constexpr float MAX_WALK_SPEED   = 3.10f;   // Tactical walk speed (~11.1 km/h)
     inline constexpr float MAX_CROUCH_SPEED = 1.95f;   // Crouch speed (~7.0 km/h)
     inline constexpr float JUMP_IMPULSE     = 6.5f;   // Snappy vertical jump (~0.72m jump apex)
-    inline constexpr float GRAVITY          = 20.0f;   // Heavy, authentic tactical gravity (no moon jump)
+    inline constexpr float GRAVITY          = 18.0f;   // Heavy, authentic tactical gravity (no moon jump)
     inline constexpr float CAPSULE_RADIUS   = 0.35f;   // Player capsule radius (0.35m, 0.70m shoulder span)
     inline constexpr float STAND_HALF_H     = 0.90f;   // Standing capsule half-height (1.80m total height)
     inline constexpr float CROUCH_HALF_H    = 0.675f;  // Crouching capsule half-height (1.35m total height)
@@ -98,6 +98,9 @@ void ApplyFriction(Vec3& vel, float friction, float stopSpeed, float dt) noexcep
     const CollisionWorld& world,
     float dt
 ) noexcept;
+
+/// Builds the 5 bone OBBs (Head, Chest, Pelvis, Arms, Legs) matching the player's position, stance, and view angles.
+[[nodiscard]] HitboxSet BuildHitboxes(const PlayerStateHot& state) noexcept;
 
 /// Backward-compatible alias for StepPlayer
 [[nodiscard]] inline PlayerStateHot StepPlayerPhysics(

@@ -97,8 +97,16 @@ public:
         return m_predictionEngine.PredictTick(cmd);
     }
 
+    /// Updates historical predicted state in PredictionEngine.
+    void UpdatePredictedState(uint32_t sequence, const simulation::PlayerStateHot& state) noexcept {
+        m_predictionEngine.UpdatePredictedState(sequence, state);
+    }
+
     [[nodiscard]] RemoteEntityManager& GetRemoteEntityManager() noexcept {
         return m_remoteEntityManager;
+    }
+    [[nodiscard]] uint32_t GetLastServerTick() const noexcept {
+        return m_lastServerTick;
     }
     enum class TimelineType : uint8_t {
         SentCmd = 0,
@@ -131,6 +139,7 @@ private:
 
     uint32_t m_lastSentSeq{0};
     uint32_t m_lastAckSeq{0};
+    uint32_t m_lastServerTick{0};
     uint32_t m_lastLoggedMispredictions{0};
     std::chrono::steady_clock::time_point m_lastPingLogTime{};
 };

@@ -1,4 +1,5 @@
 #include "HitscanResolver.hpp"
+#include <iostream>
 #include <algorithm>
 #include <cfloat>
 
@@ -8,11 +9,12 @@ namespace {
 
 [[nodiscard]] simulation::HitZone ConvertBoneToHitZone(HitboxBone bone) noexcept {
     switch (bone) {
-        case HitboxBone::Head:  return simulation::HitZone::Head;
-        case HitboxBone::Legs:  return simulation::HitZone::Legs;
-        case HitboxBone::Torso:
+        case HitboxBone::Head:   return simulation::HitZone::Head;
+        case HitboxBone::Legs:   return simulation::HitZone::Legs;
+        case HitboxBone::Chest:
+        case HitboxBone::Pelvis:
         case HitboxBone::Arms:
-        default:                return simulation::HitZone::Body;
+        default:                 return simulation::HitZone::Body;
     }
 }
 
@@ -54,7 +56,7 @@ HitscanResult ResolveHitscan(
     float playerHitDistance = maxWeaponRange;
     uint32_t hitPlayerId = 0;
     Vec3 playerHitPoint{0.0f, 0.0f, 0.0f};
-    HitboxBone hitBone = HitboxBone::Torso;
+    HitboxBone hitBone = HitboxBone::Chest;
 
     for (uint32_t targetId = 0; targetId < LagCompensator::MAX_TRACKED_PLAYERS; ++targetId) {
         if (targetId == shooterPlayerId) {
@@ -122,6 +124,11 @@ HitscanResult ResolveHitscan(
              result.hitPlayerId,
              result.damageDealt,
              result.distance);
+
+    if (result.hitPlayer) {
+        std::cout << "[Server Hitscan] Shooter " << shooterPlayerId << " HIT Target " << result.hitPlayerId 
+                  << " (" << result.damageDealt << " dmg at " << result.distance << "m)" << std::endl;
+    }
 
     return result;
 }

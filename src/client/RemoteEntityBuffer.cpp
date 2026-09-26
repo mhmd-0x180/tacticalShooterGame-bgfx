@@ -185,6 +185,29 @@ void RemoteEntityManager::IngestSnapshot(
 
     if (targetSlot) {
         targetSlot->buffer.PushSnapshot(serverTick, state);
+
+        // Detect remote firing event on new server ticks
+        if ((state.flags & simulation::PlayerFlags::FIRING) != 0) {
+            if (serverTick > targetSlot->lastFiredTick) {
+                targetSlot->lastFiredTick = serverTick;
+                if (m_pendingShotCount < MAX_PENDING_SHOTS) {
+                    const simulation::Vec2 fireAngles{
+                        state.recoilPitch,
+                        state.recoilYaw
+                    };
+                    m_pendingShots[m_pendingShotCount++] = RemoteShotEvent{
+                        .entityId = entityId,
+                        .serverTick = serverTick,
+                        .position = state.position,
+                        .viewAngles = state.viewAngles,
+                        .fireAngles = fireAngles,
+                        .recoilPitch = state.recoilPitch,
+                        .recoilYaw = state.recoilYaw,
+                        .flags = state.flags
+                    };
+                }
+            }
+        }
     }
 
     // 3. Align server time baseline
@@ -224,6 +247,7 @@ void RemoteEntityManager::RemoveEntity(uint32_t entityId) noexcept {
         if (slot.active && slot.entityId == entityId) {
             slot.active = false;
             slot.entityId = 0;
+            slot.lastFiredTick = 0;
             slot.buffer.Reset();
             break;
         }
@@ -234,8 +258,10 @@ void RemoteEntityManager::Reset() noexcept {
     for (auto& slot : m_slots) {
         slot.active = false;
         slot.entityId = 0;
+        slot.lastFiredTick = 0;
         slot.buffer.Reset();
     }
+    m_pendingShotCount    = 0;
     m_estimatedServerTime = 0.0f;
     m_timeInitialized     = false;
 }

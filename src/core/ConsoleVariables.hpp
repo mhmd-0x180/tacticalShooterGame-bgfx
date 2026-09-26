@@ -281,5 +281,11 @@ DECLARE_CVAR(r_map_scale);
 DECLARE_CVAR(r_map_name);
 DECLARE_CVAR(cl_infinite_ammo);
 DECLARE_CVAR(r_api);
+DECLARE_CVAR(volume_master);
+DECLARE_CVAR(volume_sfx);
+DECLARE_CVAR(volume_weapon);
+DECLARE_CVAR(volume_footstep);
+DECLARE_CVAR(volume_ui);
+DECLARE_CVAR(volume_ambient);
 
 } // namespace core

@@ -34,6 +34,9 @@
 #include "simulation/SimulationTypes.hpp"
 #include "simulation/CollisionWorld.hpp"
 #include "simulation/PlayerController.hpp"
+#include "simulation/WeaponSystem.hpp"
+#include "server/LagCompensator.hpp"
+#include "server/HitscanResolver.hpp"
 #include "server/ServerConsoleInput.hpp"
 #include "server/BotController.hpp"
 
@@ -61,6 +64,8 @@ struct ClientSession {
     uint32_t                                                 lastSimulatedSeq{0};
     simulation::UserCommand                                  lastExecutedCmd{};
     simulation::PlayerStateHot                               state{};
+    simulation::WeaponState                                  weaponState{simulation::CreateInitialWeaponState(simulation::G_WEAPON_RIFLE)};
+    simulation::Vec3                                         lastFiredDirection{0.0f, 0.0f, 0.0f};
     core::RingBuffer<simulation::UserCommand, CMD_BUFFER_SZ> commandQueue{};
 };
 
@@ -70,6 +75,7 @@ static HSteamListenSocket                     g_listenSocket{k_HSteamListenSocke
 static HSteamNetPollGroup                     g_pollGroup{k_HSteamNetPollGroup_Invalid};
 static std::atomic<bool>                      g_running{true};
 static simulation::CollisionWorld             g_collisionWorld{};
+static LagCompensator                         g_lagComp{};
 
 // Bot System: Server-side entities that produce synthetic UserCommands
 inline constexpr size_t MAX_BOTS = 4;
@@ -78,6 +84,8 @@ struct BotSlot {
     BotConfig                   config{};
     BotState                    botState{};
     simulation::PlayerStateHot  playerState{};
+    simulation::WeaponState     weaponState{simulation::CreateInitialWeaponState(simulation::G_WEAPON_RIFLE)};
+    simulation::Vec3            lastFiredDirection{0.0f, 0.0f, 0.0f};
 };
 
 static std::array<BotSlot, MAX_BOTS> g_bots{};
@@ -304,7 +312,12 @@ void PollIncomingPackets() {
 // -----------------------------------------------------------------------------
 
 // Helper: Serialize a PlayerStateHot for a remote entity into the snapshot writer
-static void WriteRemoteEntity(core::BitWriter& writer, uint32_t entityId, const simulation::PlayerStateHot& state) noexcept {
+static void WriteRemoteEntity(
+    core::BitWriter& writer,
+    uint32_t entityId,
+    const simulation::PlayerStateHot& state,
+    const simulation::Vec3& fireDir = simulation::Vec3{0.0f, 0.0f, 0.0f}
+) noexcept {
     writer.WriteBits(entityId, 8);
     writer.WriteBits(std::bit_cast<uint32_t>(state.position.x), 32);
     writer.WriteBits(std::bit_cast<uint32_t>(state.position.y), 32);
@@ -314,6 +327,23 @@ static void WriteRemoteEntity(core::BitWriter& writer, uint32_t entityId, const 
     writer.WriteBits(std::bit_cast<uint32_t>(state.velocity.z), 32);
     writer.WriteBits(std::bit_cast<uint32_t>(state.viewAngles.x), 32);
     writer.WriteBits(std::bit_cast<uint32_t>(state.viewAngles.y), 32);
+
+    float recP = state.recoilPitch;
+    float recY = state.recoilYaw;
+
+    // When actively firing this tick, transmit the exact true 3D fire direction angles (recoil + spread)
+    // so remote clients reconstruct the identical bullet trajectory vector.
+    if ((state.flags & simulation::PlayerFlags::FIRING) != 0 && fireDir.LengthSq() > 0.001f) {
+        constexpr float RAD2DEG = 180.0f / 3.14159265358979323846f;
+        const float firePitchDeg = std::asin(std::clamp(fireDir.z, -1.0f, 1.0f)) * RAD2DEG;
+        const float fireYawDeg   = std::atan2(fireDir.y, fireDir.x) * RAD2DEG;
+
+        recP = firePitchDeg;
+        recY = fireYawDeg;
+    }
+
+    writer.WriteBits(std::bit_cast<uint32_t>(recP), 32);
+    writer.WriteBits(std::bit_cast<uint32_t>(recY), 32);
     writer.WriteBits(state.flags, 32);
     writer.WriteBits(static_cast<uint16_t>(state.health), 16);
     writer.WriteBits(static_cast<uint16_t>(state.armor), 16);
@@ -321,7 +351,7 @@ static void WriteRemoteEntity(core::BitWriter& writer, uint32_t entityId, const 
 }
 
 void ExecuteTick(uint32_t currentTick) {
-    // 0. Step all active bots through the same simulation path as real clients
+    // 0a. Step all active bots through the full simulation + weapon pipeline
     for (size_t b = 0; b < MAX_BOTS; ++b) {
         BotSlot& bot = g_bots[b];
         if (!bot.active) continue;
@@ -336,17 +366,86 @@ void ExecuteTick(uint32_t currentTick) {
             g_collisionWorld,
             simulation::TICK_DELTA
         );
+
+        const simulation::FireResult botFire = simulation::StepWeapon(
+            bot.weaponState,
+            simulation::G_WEAPON_RIFLE,
+            botCmd,
+            bot.playerState,
+            currentTick
+        );
+
+        // Write FIRING flag into playerState so snapshot broadcasts it to clients
+        if (botFire.didFire) {
+            bot.playerState.flags |= simulation::PlayerFlags::FIRING;
+            bot.playerState.recoilPitch += botFire.recoilPitchDelta;
+            bot.playerState.recoilYaw   += botFire.recoilYawDelta;
+            bot.lastFiredDirection = botFire.finalFireDirection;
+
+            const HitscanResult botHit = ResolveHitscan(
+                botFire,
+                simulation::G_WEAPON_RIFLE,
+                static_cast<uint32_t>(100 + b),
+                g_collisionWorld,
+                g_lagComp,
+                botCmd.clientTick
+            );
+
+            if (botHit.hitPlayer) {
+                const uint32_t targetId = botHit.hitPlayerId;
+                if (targetId < MAX_CLIENTS && g_clients[targetId].active) {
+                    auto& tgt = g_clients[targetId].state;
+                    tgt.health = static_cast<int16_t>(std::max(0,
+                        static_cast<int>(tgt.health) - static_cast<int>(botHit.damageDealt)));
+                    if (tgt.health <= 0) {
+                        tgt.health = 100; tgt.armor = 100;
+                        tgt.flags &= ~simulation::PlayerFlags::DEAD;
+                        const float off = static_cast<float>(targetId) * 1.5f;
+                        tgt.position = simulation::Vec3{g_mapSpawnPos.x + off, g_mapSpawnPos.y, g_mapSpawnPos.z};
+                        tgt.velocity = simulation::Vec3{0.0f, 0.0f, 0.0f};
+                    }
+                } else if (targetId >= 100 && (targetId - 100) < MAX_BOTS) {
+                    const size_t ti = targetId - 100;
+                    if (g_bots[ti].active) {
+                        auto& tgt = g_bots[ti].playerState;
+                        tgt.health = static_cast<int16_t>(std::max(0,
+                            static_cast<int>(tgt.health) - static_cast<int>(botHit.damageDealt)));
+                        if (tgt.health <= 0) {
+                            tgt.health = 100; tgt.armor = 100;
+                            tgt.flags &= ~simulation::PlayerFlags::DEAD;
+                            tgt.position = simulation::Vec3{g_mapSpawnPos.x + static_cast<float>(ti + 1) * 2.0f,
+                                                            g_mapSpawnPos.y, g_mapSpawnPos.z};
+                            tgt.velocity = simulation::Vec3{0.0f, 0.0f, 0.0f};
+                        }
+                    }
+                }
+            }
+        } else {
+            // Clear FIRING flag when bot is not actively shooting this tick
+            bot.playerState.flags &= ~simulation::PlayerFlags::FIRING;
+        }
+
+        simulation::ApplyRecoilRecovery(bot.playerState, bot.weaponState, simulation::G_WEAPON_RIFLE, currentTick, simulation::TICK_DELTA);
+
+        // Record bot snapshot into LagCompensator (Entity ID 100 + b)
+        g_lagComp.RecordSnapshot(currentTick, static_cast<uint32_t>(100 + b), bot.playerState);
+    }
+
+    // 0b. Record snapshots for all active clients before processing new tick inputs
+    for (size_t i = 0; i < MAX_CLIENTS; ++i) {
+        if (g_clients[i].active) {
+            g_lagComp.RecordSnapshot(currentTick, static_cast<uint32_t>(i), g_clients[i].state);
+        }
     }
 
     // Expanded snapshot buffer to accommodate remote entities
     uint8_t snapshotPayload[512];
 
+    // 1. Process deterministic inputs & simulate weapon steps for ALL active clients
     for (size_t i = 0; i < MAX_CLIENTS; ++i) {
         ClientSession& client = g_clients[i];
         if (!client.active) continue;
 
-        // 1. Deterministic Input Pacing: process 1 command per 128Hz tick
-        // (Allows up to 2 commands during backlog recovery to absorb packet jitter without warping)
         if (!client.commandQueue.Empty()) {
             const size_t maxSteps = (client.commandQueue.Size() > 4) ? 2 : 1;
             for (size_t step = 0; step < maxSteps && !client.commandQueue.Empty(); ++step) {
@@ -359,12 +458,85 @@ void ExecuteTick(uint32_t currentTick) {
                     g_collisionWorld,
                     simulation::TICK_DELTA
                 );
+
+                // Authoritative Weapon Step: Pass cmd.clientTick to guarantee identical deterministic RNG spread & shot timings
+                const simulation::FireResult fire = simulation::StepWeapon(
+                    client.weaponState,
+                    simulation::G_WEAPON_RIFLE,
+                    cmd,
+                    client.state,
+                    cmd.clientTick
+                );
+
+                if (fire.didFire) {
+                    client.state.flags |= simulation::PlayerFlags::FIRING;
+                    client.state.recoilPitch += fire.recoilPitchDelta;
+                    client.state.recoilYaw   += fire.recoilYawDelta;
+                    client.lastFiredDirection = fire.finalFireDirection;
+
+                    const HitscanResult hitResult = ResolveHitscan(
+                        fire,
+                        simulation::G_WEAPON_RIFLE,
+                        static_cast<uint32_t>(i),
+                        g_collisionWorld,
+                        g_lagComp,
+                        cmd.clientTick
+                    );
+
+                    if (hitResult.hitPlayer) {
+                        const uint32_t targetId = hitResult.hitPlayerId;
+                        if (targetId < MAX_CLIENTS && g_clients[targetId].active) {
+                            auto& target = g_clients[targetId].state;
+                            target.health = static_cast<int16_t>(std::max(0, static_cast<int>(target.health) - static_cast<int>(hitResult.damageDealt)));
+                            if (target.health <= 0) {
+                                // Respawn target player
+                                target.health = 100;
+                                target.armor = 100;
+                                target.flags &= ~simulation::PlayerFlags::DEAD;
+                                const float respawnOffset = (targetId == 0) ? 0.0f : static_cast<float>(targetId) * 1.5f;
+                                target.position = simulation::Vec3{g_mapSpawnPos.x + respawnOffset, g_mapSpawnPos.y, g_mapSpawnPos.z};
+                                target.velocity = simulation::Vec3{0.0f, 0.0f, 0.0f};
+                            }
+                        } else if (targetId >= 100 && (targetId - 100) < MAX_BOTS) {
+                            const size_t botIdx = targetId - 100;
+                            if (g_bots[botIdx].active) {
+                                auto& target = g_bots[botIdx].playerState;
+                                target.health = static_cast<int16_t>(std::max(0, static_cast<int>(target.health) - static_cast<int>(hitResult.damageDealt)));
+                                if (target.health <= 0) {
+                                    // Respawn target bot
+                                    target.health = 100;
+                                    target.armor = 100;
+                                    target.flags &= ~simulation::PlayerFlags::DEAD;
+                                    const float respawnOffset = static_cast<float>(botIdx + 1) * 2.0f;
+                                    target.position = simulation::Vec3{g_mapSpawnPos.x + respawnOffset, g_mapSpawnPos.y, g_mapSpawnPos.z};
+                                    target.velocity = simulation::Vec3{0.0f, 0.0f, 0.0f};
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    client.state.flags &= ~simulation::PlayerFlags::FIRING;
+                }
+
+                simulation::ApplyRecoilRecovery(
+                    client.state,
+                    client.weaponState,
+                    simulation::G_WEAPON_RIFLE,
+                    cmd.clientTick,
+                    simulation::TICK_DELTA
+                );
+
                 client.lastSimulatedSeq = cmd.sequenceNumber;
                 client.lastExecutedCmd = cmd;
             }
         }
+    }
 
-        // 2. Build authoritative snapshot payload
+    // 2. Build and transmit authoritative snapshots to all connected clients
+    for (size_t i = 0; i < MAX_CLIENTS; ++i) {
+        ClientSession& client = g_clients[i];
+        if (!client.active) continue;
+
         std::memset(snapshotPayload, 0, sizeof(snapshotPayload));
         core::BitWriter writer(snapshotPayload, sizeof(snapshotPayload));
 
@@ -416,14 +588,14 @@ void ExecuteTick(uint32_t currentTick) {
         for (size_t j = 0; j < MAX_CLIENTS; ++j) {
             if (j != i && g_clients[j].active) {
                 // Entity IDs 0-15 = real clients
-                WriteRemoteEntity(writer, static_cast<uint32_t>(j), g_clients[j].state);
+                WriteRemoteEntity(writer, static_cast<uint32_t>(j), g_clients[j].state, g_clients[j].lastFiredDirection);
             }
         }
 
         // Write active bots (entity IDs 100+)
         for (size_t b = 0; b < MAX_BOTS; ++b) {
             if (g_bots[b].active) {
-                WriteRemoteEntity(writer, static_cast<uint32_t>(100 + b), g_bots[b].playerState);
+                WriteRemoteEntity(writer, static_cast<uint32_t>(100 + b), g_bots[b].playerState, g_bots[b].lastFiredDirection);
             }
         }
 
@@ -437,6 +609,18 @@ void ExecuteTick(uint32_t currentTick) {
             k_nSteamNetworkingSend_UnreliableNoDelay,
             nullptr
         );
+    }
+
+    // 4. Clear per-tick FIRING flags after snapshot broadcast so single shots don't linger across idle ticks
+    for (size_t i = 0; i < MAX_CLIENTS; ++i) {
+        if (g_clients[i].active) {
+            g_clients[i].state.flags &= ~simulation::PlayerFlags::FIRING;
+        }
+    }
+    for (size_t b = 0; b < MAX_BOTS; ++b) {
+        if (g_bots[b].active) {
+            g_bots[b].playerState.flags &= ~simulation::PlayerFlags::FIRING;
+        }
     }
 }
 

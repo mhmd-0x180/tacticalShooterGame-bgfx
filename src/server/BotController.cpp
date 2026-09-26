@@ -1,4 +1,5 @@
 #include "BotController.hpp"
+#include "simulation/WeaponSystem.hpp"
 #include <cmath>
 #include <algorithm>
 
@@ -39,7 +40,8 @@ simulation::UserCommand GenerateBotCommand(
     simulation::UserCommand cmd{};
     cmd.sequenceNumber = ++state.sequenceNumber;
     cmd.clientTick     = currentTick;
-    cmd.buttons        = 0;
+    // Bots always hold the attack button — StepWeapon handles cooldown/burst
+    cmd.buttons        = simulation::ButtonFlags::ATTACK;
     cmd.moveForward    = 0;
     cmd.moveRight      = 0;
     cmd._padding       = 0;

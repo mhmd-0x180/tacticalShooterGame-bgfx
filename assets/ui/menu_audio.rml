@@ -4,5 +4,85 @@
     <link type="text/rcss" href="menu_shell.rcss"/>
 </head>
 <body class="menu-tab-body" data-model="menu">
+    <div class="tab-header">
+        <div class="tab-title">AUDIO &amp; SOUND CONTROLS</div>
+        <div class="tab-subtitle">Real-time volume mixers powered by low-latency miniaudio DSP subsystem</div>
+    </div>
+
+    <!-- Master Volume Section -->
+    <div class="settings-section">
+        <div class="section-title">MASTER OUTPUT</div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Master Volume [volume_master]</div>
+                <div class="row-desc">Global master gain level for all audio playback</div>
+            </div>
+            <div class="row-control">
+                <input type="range" min="0.0" max="1.0" step="0.01" data-value="audio.masterVolume" data-event-change="sync_audio" />
+                <span class="control-val">{{ audio.masterPercent }}%</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Category Volume Mixers -->
+    <div class="settings-section">
+        <div class="section-title">AUDIO CATEGORY MIXERS</div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Sound Effects (SFX) [volume_sfx]</div>
+                <div class="row-desc">General environment impacts, player damage, and physical interactions</div>
+            </div>
+            <div class="row-control">
+                <input type="range" min="0.0" max="1.0" step="0.01" data-value="audio.sfxVolume" data-event-change="sync_audio" />
+                <span class="control-val">{{ audio.sfxPercent }}%</span>
+            </div>
+        </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Weapons &amp; Gunfire [volume_weapon]</div>
+                <div class="row-desc">Local and remote 3D spatialized gunshots, reloads, and equips</div>
+            </div>
+            <div class="row-control">
+                <input type="range" min="0.0" max="1.0" step="0.01" data-value="audio.weaponVolume" data-event-change="sync_audio" />
+                <span class="control-val">{{ audio.weaponPercent }}%</span>
+            </div>
+        </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Footsteps [volume_footstep]</div>
+                <div class="row-desc">Player and remote entity movement audio cues and landing impacts</div>
+            </div>
+            <div class="row-control">
+                <input type="range" min="0.0" max="1.0" step="0.01" data-value="audio.footstepVolume" data-event-change="sync_audio" />
+                <span class="control-val">{{ audio.footstepPercent }}%</span>
+            </div>
+        </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">User Interface (UI) [volume_ui]</div>
+                <div class="row-desc">Menu clicks, HUD indicators, and feedback chimes</div>
+            </div>
+            <div class="row-control">
+                <input type="range" min="0.0" max="1.0" step="0.01" data-value="audio.uiVolume" data-event-change="sync_audio" />
+                <span class="control-val">{{ audio.uiPercent }}%</span>
+            </div>
+        </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Ambient Environment [volume_ambient]</div>
+                <div class="row-desc">Background map ambiance and atmospheric room tone</div>
+            </div>
+            <div class="row-control">
+                <input type="range" min="0.0" max="1.0" step="0.01" data-value="audio.ambientVolume" data-event-change="sync_audio" />
+                <span class="control-val">{{ audio.ambientPercent }}%</span>
+            </div>
+        </div>
+    </div>
 </body>
 </rml>
