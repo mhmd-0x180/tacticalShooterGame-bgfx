@@ -91,7 +91,11 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
     m_windowWidth  = width;
     m_windowHeight = height;
 
-    // 1. Initialize SDL3 Window
+    // 1. Load Persisted User Configuration (config.cfg) & Autoexec
+    core::LoadConfigFile("config.cfg");
+    core::LoadConfigFile("autoexec.cfg");
+
+    // 2. Initialize SDL3 Window
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
         std::cerr << "[ClientApp] SDL_Init failed: " << SDL_GetError() << std::endl;
         return false;
@@ -149,8 +153,14 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
     m_weaponFeedback.SetRemoteEntityManager(&m_networkClient.GetRemoteEntityManager());
     m_weaponFeedback.Initialize(simulation::CreateInitialWeaponState(m_currentWeapon));
 
-    // 5. Initialize Real-Time Audio Subsystem (Core 2) & Scan SFX Folder for Audio Files (.wav, .mp3, .flac)
+    // 5. Initialize Real-Time Audio Subsystem (Core 2) & Apply Persisted Volume Mixers
     audio::AudioSystem::Get().Initialize();
+    audio::AudioSystem::Get().SetMasterVolume(core::volume_master.GetFloat());
+    audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::SFX, core::volume_sfx.GetFloat());
+    audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::Weapon, core::volume_weapon.GetFloat());
+    audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::Footstep, core::volume_footstep.GetFloat());
+    audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::UI, core::volume_ui.GetFloat());
+    audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::Ambient, core::volume_ambient.GetFloat());
 
     m_availableSounds.clear();
 
@@ -449,6 +459,9 @@ void ClientApp::Shutdown() noexcept {
     if (m_isShutdown) return;
     m_isShutdown = true;
     m_running = false;
+
+    // Persist all archived user configuration settings
+    core::SaveConfigFile("config.cfg");
 
     m_hudOverlay.Shutdown();
     m_consoleOverlay.Shutdown();
@@ -1059,26 +1072,37 @@ void ClientApp::Render(float renderAlpha, float dt) noexcept {
         constexpr float vmFovRad = 60.0f * VM_DEG2RAD;
 
         // Per-weapon viewmodel framing in camera view-space: right = +X, up = +Y, forward = -Z
-        float restX = 0.180f;
-        float restY = -0.165f;
-        float restZ = -0.320f;
+        // Standard first-person positioning (clean, centered, natural line-of-sight forward down crosshair):
+        float restX = 0.170f;
+        float restY = -0.160f;
+        float restZ = -0.280f;
         float basePitch = -1.5f;
-        float baseYaw   = -2.0f;
-        float baseRoll  = -1.5f;
+        float baseYaw   = -1.0f;
+        float baseRoll  = -2.0f;
 
         if (m_currentWeapon.weaponId == simulation::WeaponId::Vandal) {
-            restX = 0.160f; restY = -0.155f; restZ = -0.300f;
-            basePitch = -1.0f; baseYaw = -1.0f; baseRoll = -1.0f;
+            restX = 0.165f; restY = -0.155f; restZ = -0.280f;
+            basePitch = -1.5f; baseYaw = -1.0f; baseRoll = -2.0f;
         } else if (m_currentWeapon.weaponId == simulation::WeaponId::AK12) {
-            restX = 0.165f; restY = -0.155f; restZ = -0.300f;
-            basePitch = -1.0f; baseYaw = -1.0f; baseRoll = -1.0f;
+            restX = 0.165f; restY = -0.155f; restZ = -0.280f;
+            basePitch = -1.5f; baseYaw = -1.0f; baseRoll = -2.0f;
         } else if (m_currentWeapon.weaponId == simulation::WeaponId::DesertEagle) {
-            restX = 0.170f; restY = -0.165f; restZ = -0.320f;
-            basePitch = -1.5f; baseYaw = -2.0f; baseRoll = -1.5f;
+            restX = 0.160f; restY = -0.150f; restZ = -0.300f;
+            basePitch = -1.0f; baseYaw = -1.0f; baseRoll = -1.5f;
         } else if (m_currentWeapon.weaponId == simulation::WeaponId::Korth) {
-            restX = 0.165f; restY = -0.160f; restZ = -0.310f;
-            basePitch = -1.2f; baseYaw = -1.5f; baseRoll = -1.2f;
+            restX = 0.160f; restY = -0.150f; restZ = -0.290f;
+            basePitch = -1.0f; baseYaw = -1.0f; baseRoll = -1.5f;
         }
+
+        // Apply fine console adjustments from archived CVars
+        restX += core::viewmodel_offset_x.GetFloat();
+        restY += core::viewmodel_offset_y.GetFloat();
+        restZ += core::viewmodel_offset_z.GetFloat();
+        basePitch += core::viewmodel_pitch.GetFloat();
+        baseYaw   += core::viewmodel_yaw.GetFloat();
+        baseRoll  += core::viewmodel_roll.GetFloat();
+
+        const float vmFovCustom = core::viewmodel_fov.GetFloat() * VM_DEG2RAD;
 
         const float totalTransX = restX + m_vmSway.x + m_vmBob.x + m_vmRecoilKick.x;
         const float totalTransY = restY + m_vmSway.y + m_vmBob.y + m_vmRecoilKick.y;
@@ -1107,7 +1131,7 @@ void ClientApp::Render(float renderAlpha, float dt) noexcept {
         float viewModelMtx[16];
         MatrixMultiply4x4(viewModelMtx, transMtx, rotOrient);
 
-        m_bgfxRenderer.DrawViewModel(m_weaponModelHandle, viewModelMtx, vmFovRad);
+        m_bgfxRenderer.DrawViewModel(m_weaponModelHandle, viewModelMtx, vmFovCustom > 0.1f ? vmFovCustom : vmFovRad);
     }
 
     // 8. Render 2D RmlUi HUD & UI (Overlays, Crosshair, Telemetry, Menus, Console)

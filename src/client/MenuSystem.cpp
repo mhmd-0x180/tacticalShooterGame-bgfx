@@ -6,6 +6,7 @@
 
 #include "MenuSystem.hpp"
 #include "client/audio/AudioSystem.hpp"
+#include "core/BuildVersion.hpp"
 
 #include <cmath>
 #include <format>
@@ -187,6 +188,13 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
         debugHandle.RegisterMember("svCheats", &DebugTabModel::svCheats);
         debugHandle.RegisterMember("fakePing", &DebugTabModel::fakePing);
         debugHandle.RegisterMember("fakeLoss", &DebugTabModel::fakeLoss);
+        debugHandle.RegisterMember("vmOffsetX", &DebugTabModel::vmOffsetX);
+        debugHandle.RegisterMember("vmOffsetY", &DebugTabModel::vmOffsetY);
+        debugHandle.RegisterMember("vmOffsetZ", &DebugTabModel::vmOffsetZ);
+        debugHandle.RegisterMember("vmPitch", &DebugTabModel::vmPitch);
+        debugHandle.RegisterMember("vmYaw", &DebugTabModel::vmYaw);
+        debugHandle.RegisterMember("vmRoll", &DebugTabModel::vmRoll);
+        debugHandle.RegisterMember("vmFov", &DebugTabModel::vmFov);
     }
 
     // Register BuyTabModel struct members
@@ -210,11 +218,21 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
         audioHandle.RegisterMember("ambientPercent", &AudioTabModel::ambientPercent);
     }
 
+    // Pre-sync models from CVars BEFORE binding so initial DOM load reflects persisted settings
+    SyncDebugModelFromCVars();
+    SyncAudioModelFromCVars();
+
     // Bind models and current_tab variable
     constructor.Bind("buy", &m_buyModel);
     constructor.Bind("debug", &m_debugModel);
     constructor.Bind("audio", &m_audioModel);
     constructor.Bind("current_tab", &m_currentTab);
+
+    // AAA Game Build Version info binding
+    m_buildVersionStr = std::string(core::version::GetShortString());
+    m_buildFullStr = std::string(core::version::GetFullString());
+    constructor.Bind("build_version", &m_buildVersionStr);
+    constructor.Bind("build_full", &m_buildFullStr);
 
     // Bind event callbacks for navigation and quit
     constructor.BindEventCallback("switch_tab", [this]([[maybe_unused]] Rml::DataModelHandle model,
@@ -360,6 +378,11 @@ void MenuSystem::ShowSettings() noexcept {
     if (m_window) {
         SDL_SetWindowRelativeMouseMode(m_window, false);
         SDL_ShowCursor();
+        float mx = 0.0f, my = 0.0f;
+        SDL_GetMouseState(&mx, &my);
+        if (m_context) {
+            m_context->ProcessMouseMove(static_cast<int>(mx), static_cast<int>(my), 0);
+        }
     }
 
     m_shellDoc->Show(Rml::ModalFlag::None, Rml::FocusFlag::Document);
@@ -420,6 +443,11 @@ void MenuSystem::ShowBuyMenu() noexcept {
     if (m_window) {
         SDL_SetWindowRelativeMouseMode(m_window, false);
         SDL_ShowCursor();
+        float mx = 0.0f, my = 0.0f;
+        SDL_GetMouseState(&mx, &my);
+        if (m_context) {
+            m_context->ProcessMouseMove(static_cast<int>(mx), static_cast<int>(my), 0);
+        }
     }
 
     m_buyDoc->Show(Rml::ModalFlag::None, Rml::FocusFlag::Document);
@@ -548,6 +576,10 @@ bool MenuSystem::ProcessEvent(const SDL_Event& event) noexcept {
 
         case SDL_EVENT_MOUSE_BUTTON_DOWN: {
             const int rmlMod = SDLModToRml(SDL_GetModState());
+            // Sync mouse position directly to context so clicking immediately targets the hit element
+            m_context->ProcessMouseMove(static_cast<int>(event.button.x),
+                                         static_cast<int>(event.button.y),
+                                         rmlMod);
             int rmlBtn = 0;
             if (event.button.button == SDL_BUTTON_RIGHT) rmlBtn = 1;
             else if (event.button.button == SDL_BUTTON_MIDDLE) rmlBtn = 2;
@@ -557,6 +589,9 @@ bool MenuSystem::ProcessEvent(const SDL_Event& event) noexcept {
 
         case SDL_EVENT_MOUSE_BUTTON_UP: {
             const int rmlMod = SDLModToRml(SDL_GetModState());
+            m_context->ProcessMouseMove(static_cast<int>(event.button.x),
+                                         static_cast<int>(event.button.y),
+                                         rmlMod);
             int rmlBtn = 0;
             if (event.button.button == SDL_BUTTON_RIGHT) rmlBtn = 1;
             else if (event.button.button == SDL_BUTTON_MIDDLE) rmlBtn = 2;
@@ -685,6 +720,9 @@ void MenuSystem::SyncAudioModelToCVars() noexcept {
     if (m_dataModelHandle) {
         m_dataModelHandle.DirtyVariable("audio");
     }
+
+    // Auto-persist modified audio volume settings to config.cfg
+    core::SaveConfigFile("config.cfg");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -718,6 +756,13 @@ void MenuSystem::SyncDebugModelFromCVars() noexcept {
     auto* cvarCheats   = core::FindCVar("sv_cheats");
     auto* cvarFakePing = core::FindCVar("net_fakeping");
     auto* cvarFakeLoss = core::FindCVar("net_fakeloss");
+    auto* cvarVmX      = core::FindCVar("viewmodel_offset_x");
+    auto* cvarVmY      = core::FindCVar("viewmodel_offset_y");
+    auto* cvarVmZ      = core::FindCVar("viewmodel_offset_z");
+    auto* cvarVmPitch  = core::FindCVar("viewmodel_pitch");
+    auto* cvarVmYaw    = core::FindCVar("viewmodel_yaw");
+    auto* cvarVmRoll   = core::FindCVar("viewmodel_roll");
+    auto* cvarVmFov    = core::FindCVar("viewmodel_fov");
 
     const bool hb = cvarHitboxes ? cvarHitboxes->GetBool() : false;
     const bool tm = cvarTelem    ? cvarTelem->GetBool()    : true;
@@ -730,6 +775,13 @@ void MenuSystem::SyncDebugModelFromCVars() noexcept {
     const bool ch = cvarCheats   ? cvarCheats->GetBool()   : false;
     const float fp = cvarFakePing ? cvarFakePing->GetFloat() : 0.0f;
     const float fl = cvarFakeLoss ? cvarFakeLoss->GetFloat() : 0.0f;
+    const float vx = cvarVmX ? cvarVmX->GetFloat() : 0.0f;
+    const float vy = cvarVmY ? cvarVmY->GetFloat() : 0.0f;
+    const float vz = cvarVmZ ? cvarVmZ->GetFloat() : 0.0f;
+    const float vp = cvarVmPitch ? cvarVmPitch->GetFloat() : 0.0f;
+    const float vyaw = cvarVmYaw ? cvarVmYaw->GetFloat() : 0.0f;
+    const float vr = cvarVmRoll ? cvarVmRoll->GetFloat() : 0.0f;
+    const float vf = cvarVmFov ? cvarVmFov->GetFloat() : 60.0f;
 
     bool changed = false;
     if (m_debugModel.drawHitboxes != hb) {
@@ -774,6 +826,34 @@ void MenuSystem::SyncDebugModelFromCVars() noexcept {
     }
     if (std::abs(m_debugModel.fakeLoss - fl) > 0.001f) {
         m_debugModel.fakeLoss = fl;
+        changed = true;
+    }
+    if (std::abs(m_debugModel.vmOffsetX - vx) > 0.0001f) {
+        m_debugModel.vmOffsetX = vx;
+        changed = true;
+    }
+    if (std::abs(m_debugModel.vmOffsetY - vy) > 0.0001f) {
+        m_debugModel.vmOffsetY = vy;
+        changed = true;
+    }
+    if (std::abs(m_debugModel.vmOffsetZ - vz) > 0.0001f) {
+        m_debugModel.vmOffsetZ = vz;
+        changed = true;
+    }
+    if (std::abs(m_debugModel.vmPitch - vp) > 0.01f) {
+        m_debugModel.vmPitch = vp;
+        changed = true;
+    }
+    if (std::abs(m_debugModel.vmYaw - vyaw) > 0.01f) {
+        m_debugModel.vmYaw = vyaw;
+        changed = true;
+    }
+    if (std::abs(m_debugModel.vmRoll - vr) > 0.01f) {
+        m_debugModel.vmRoll = vr;
+        changed = true;
+    }
+    if (std::abs(m_debugModel.vmFov - vf) > 0.01f) {
+        m_debugModel.vmFov = vf;
         changed = true;
     }
 
@@ -861,6 +941,44 @@ void MenuSystem::SyncDebugModelToCVars() noexcept {
             }
         }
     }
+    if (auto* cvar = core::FindCVar("viewmodel_offset_x")) {
+        if (std::abs(cvar->GetFloat() - m_debugModel.vmOffsetX) > 0.0001f) {
+            cvar->SetFloat(m_debugModel.vmOffsetX, true);
+        }
+    }
+    if (auto* cvar = core::FindCVar("viewmodel_offset_y")) {
+        if (std::abs(cvar->GetFloat() - m_debugModel.vmOffsetY) > 0.0001f) {
+            cvar->SetFloat(m_debugModel.vmOffsetY, true);
+        }
+    }
+    if (auto* cvar = core::FindCVar("viewmodel_offset_z")) {
+        if (std::abs(cvar->GetFloat() - m_debugModel.vmOffsetZ) > 0.0001f) {
+            cvar->SetFloat(m_debugModel.vmOffsetZ, true);
+        }
+    }
+    if (auto* cvar = core::FindCVar("viewmodel_pitch")) {
+        if (std::abs(cvar->GetFloat() - m_debugModel.vmPitch) > 0.01f) {
+            cvar->SetFloat(m_debugModel.vmPitch, true);
+        }
+    }
+    if (auto* cvar = core::FindCVar("viewmodel_yaw")) {
+        if (std::abs(cvar->GetFloat() - m_debugModel.vmYaw) > 0.01f) {
+            cvar->SetFloat(m_debugModel.vmYaw, true);
+        }
+    }
+    if (auto* cvar = core::FindCVar("viewmodel_roll")) {
+        if (std::abs(cvar->GetFloat() - m_debugModel.vmRoll) > 0.01f) {
+            cvar->SetFloat(m_debugModel.vmRoll, true);
+        }
+    }
+    if (auto* cvar = core::FindCVar("viewmodel_fov")) {
+        if (std::abs(cvar->GetFloat() - m_debugModel.vmFov) > 0.01f) {
+            cvar->SetFloat(m_debugModel.vmFov, true);
+        }
+    }
+
+    // Auto-persist modified debug / display settings to config.cfg
+    core::SaveConfigFile("config.cfg");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

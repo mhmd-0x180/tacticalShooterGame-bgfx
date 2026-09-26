@@ -37,7 +37,7 @@
                 <button id="btn-quit" class="quit-btn" data-event-click="quit_game">
                     QUIT GAME
                 </button>
-                <div class="build-info">128HZ GNS | BUILD 2026.09</div>
+                <div class="build-info" data-attr-title="build_full">128HZ · {{ build_version }}</div>
             </div>
         </div>
     </div>

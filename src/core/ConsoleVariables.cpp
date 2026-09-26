@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <iostream>
 
 namespace core {
@@ -19,8 +21,8 @@ REGISTER_CVAR(net_dumptick, true, CVAR_ARCHIVE, "Dumps a detailed trace log of s
 REGISTER_CVAR(net_fakeping, 0.0f, CVAR_CHEAT, "Delays packet dispatch by N ms in debug builds");
 REGISTER_CVAR(net_fakeloss, 0.0f, CVAR_CHEAT, "Drops X% of incoming/outgoing UDP packets");
 REGISTER_CVAR(r_showCollision, false, CVAR_CHEAT, "Draws static map collision world wireframe geometry");
-REGISTER_CVAR(r_drawbullettracer, true, CVAR_NONE, "Renders gun fire hitscan rays and tracers");
-REGISTER_CVAR(r_drawbulletimpact, true, CVAR_NONE, "Renders bullet impact decals and markers where bullets hit");
+REGISTER_CVAR(r_drawbullettracer, true, CVAR_ARCHIVE, "Renders gun fire hitscan rays and tracers");
+REGISTER_CVAR(r_drawbulletimpact, true, CVAR_ARCHIVE, "Renders bullet impact decals and markers where bullets hit");
 REGISTER_CVAR(sv_cheats, false, CVAR_REPLICATED, "Enables cheat-protected cvars and commands");
 REGISTER_CVAR(r_map_scale, 1.0f, CVAR_ARCHIVE, "Map unit scale multiplier (default 1.0 = native 1:1 metric glTF scale)");
 REGISTER_CVAR(r_map_name, "", CVAR_ARCHIVE, "Specific map filename to load from assets/maps/ (empty = auto-load all)");
@@ -32,6 +34,13 @@ REGISTER_CVAR(volume_weapon, 1.0f, CVAR_ARCHIVE, "Weapon firing and reload sound
 REGISTER_CVAR(volume_footstep, 1.0f, CVAR_ARCHIVE, "Player and remote footsteps volume [0.0 - 1.0]");
 REGISTER_CVAR(volume_ui, 1.0f, CVAR_ARCHIVE, "User interface and click sounds volume [0.0 - 1.0]");
 REGISTER_CVAR(volume_ambient, 1.0f, CVAR_ARCHIVE, "Ambient environmental audio volume [0.0 - 1.0]");
+REGISTER_CVAR(viewmodel_offset_x, 0.0f, CVAR_ARCHIVE, "Fine viewmodel X offset adjustment (positive right, negative left)");
+REGISTER_CVAR(viewmodel_offset_y, 0.0f, CVAR_ARCHIVE, "Fine viewmodel Y offset adjustment (positive up, negative down)");
+REGISTER_CVAR(viewmodel_offset_z, 0.0f, CVAR_ARCHIVE, "Fine viewmodel Z offset adjustment (positive forward, negative closer)");
+REGISTER_CVAR(viewmodel_pitch, 0.0f, CVAR_ARCHIVE, "Fine viewmodel pitch angle adjustment in degrees");
+REGISTER_CVAR(viewmodel_yaw, 0.0f, CVAR_ARCHIVE, "Fine viewmodel yaw angle adjustment in degrees");
+REGISTER_CVAR(viewmodel_roll, 0.0f, CVAR_ARCHIVE, "Fine viewmodel roll angle adjustment in degrees");
+REGISTER_CVAR(viewmodel_fov, 60.0f, CVAR_ARCHIVE, "First-person viewmodel field of view in degrees");
 
 // -----------------------------------------------------------------------------
 // 2. CVar Implementation
@@ -85,7 +94,7 @@ CVar::CVar(const char* name, float defaultVal, uint32_t flags, const char* descr
         std::strncpy(m_description, description, sizeof(m_description) - 1);
     }
 
-    const std::string str = std::format("{:.2f}", defaultVal);
+    const std::string str = std::format("{:.4g}", defaultVal);
     std::strncpy(m_stringBuffers[0], str.c_str(), sizeof(m_stringBuffers[0]) - 1);
     std::strncpy(m_stringBuffers[1], str.c_str(), sizeof(m_stringBuffers[1]) - 1);
     std::strncpy(m_defaultString, str.c_str(), sizeof(m_defaultString) - 1);
@@ -182,7 +191,7 @@ bool CVar::SetFloat(float val, bool fromReplication) noexcept {
     }
 
     const uint32_t nextIdx = 1u - m_activeStringIdx.load(std::memory_order_relaxed);
-    const std::string strVal = std::format("{:.2f}", val);
+    const std::string strVal = std::format("{:.4g}", val);
     std::strncpy(m_stringBuffers[nextIdx], strVal.c_str(), sizeof(m_stringBuffers[nextIdx]) - 1);
     m_stringBuffers[nextIdx][sizeof(m_stringBuffers[nextIdx]) - 1] = '\0';
 
@@ -312,11 +321,23 @@ CVarRegistry::CVarRegistry() noexcept {
         (void)args;
     }, "Alias for 'help'");
 
-    RegisterCommand("echo", [](const CommandArgs& args) {
+    RegisterCommand("exec", [](const CommandArgs& args) {
         if (args.ArgC() > 1) {
-            LOG_INFO(::core::LogCategory::Console, "{}", args[1]);
+            CVarRegistry::Instance().ExecuteConfigFile(args[1]);
+        } else {
+            LOG_WARN(::core::LogCategory::Console, "Usage: exec <filename.cfg>");
         }
-    }, "Prints a message to the console log");
+    }, "Executes console commands and CVar definitions from a config file");
+
+    RegisterCommand("writeconfig", [](const CommandArgs& args) {
+        const std::string_view targetFile = (args.ArgC() > 1) ? args[1] : "config.cfg";
+        CVarRegistry::Instance().SaveConfigFile(targetFile);
+    }, "Saves archived CVars to a configuration file (default: config.cfg)");
+
+    RegisterCommand("host_writeconfig", [](const CommandArgs& args) {
+        const std::string_view targetFile = (args.ArgC() > 1) ? args[1] : "config.cfg";
+        CVarRegistry::Instance().SaveConfigFile(targetFile);
+    }, "Alias for 'writeconfig'");
 }
 
 void CVarRegistry::RegisterCVar(CVar* cvar) noexcept {
@@ -393,6 +414,105 @@ bool CVarRegistry::PopPendingReplication(ReplicatedCvarChange& out) noexcept {
     out = m_repQueue[m_repHead];
     m_repHead = (m_repHead + 1) % MAX_REPLICATIONS;
     --m_repCount;
+    return true;
+}
+
+bool CVarRegistry::SaveConfigFile(std::string_view filePath) const noexcept {
+    const std::string pathStr = std::string(filePath.empty() ? "config.cfg" : filePath);
+    
+    // Write out to all possible working paths so launching from root or bin/ always sees saved settings
+    std::vector<std::string> targetPaths;
+    targetPaths.push_back(pathStr);
+    if (std::filesystem::exists("../assets") || std::filesystem::exists("../CMakeLists.txt")) {
+        targetPaths.push_back("../" + pathStr);
+    }
+    if (std::filesystem::exists("bin")) {
+        targetPaths.push_back("bin/" + pathStr);
+    }
+
+    size_t savedCount = 0;
+    for (const auto& targetPath : targetPaths) {
+        std::ofstream file(targetPath, std::ios::out | std::ios::trunc);
+        if (!file.is_open()) continue;
+
+        file << "// =============================================================================\n";
+        file << "// 128-Tick Tactical Shooter Configuration File (Source/Quake format)\n";
+        file << "// Auto-generated by CVarRegistry::SaveConfigFile\n";
+        file << "// =============================================================================\n\n";
+
+        std::lock_guard<std::recursive_mutex> lock(m_mutex);
+        savedCount = 0;
+        for (const CVar* cvar : m_cvars) {
+            if (!cvar) continue;
+            // Save CVars with CVAR_ARCHIVE flag
+            if ((cvar->GetFlags() & CVAR_ARCHIVE) != 0) {
+                file << std::format("{:24} \"{}\"\n", cvar->GetName(), cvar->GetStringView());
+                ++savedCount;
+            }
+        }
+
+        file << "\n// End of configuration\n";
+        file.close();
+        LOG_INFO(::core::LogCategory::General, "Successfully saved {} archived settings to '{}'", savedCount, targetPath);
+    }
+
+    return (savedCount > 0);
+}
+
+bool CVarRegistry::LoadConfigFile(std::string_view filePath) noexcept {
+    const std::string pathStr = std::string(filePath.empty() ? "config.cfg" : filePath);
+    
+    // Check fallback locations: current dir, cfg/ directory, bin/ directory
+    const std::string searchPaths[] = {
+        pathStr,
+        "../" + pathStr,
+        "bin/" + pathStr,
+        "cfg/" + pathStr,
+        "../../" + pathStr
+    };
+
+    std::string resolvedPath = "";
+    for (const auto& sp : searchPaths) {
+        if (std::filesystem::exists(sp) && !std::filesystem::is_directory(sp)) {
+            resolvedPath = sp;
+            break;
+        }
+    }
+
+    if (resolvedPath.empty()) {
+        LOG_INFO(::core::LogCategory::General, "No existing config file found for '{}' (first launch will create it).", pathStr);
+        return false;
+    }
+
+    return ExecuteConfigFile(resolvedPath);
+}
+
+bool CVarRegistry::ExecuteConfigFile(std::string_view filePath) noexcept {
+    const std::string pathStr = std::string(filePath);
+    std::ifstream file(pathStr);
+    if (!file.is_open()) {
+        LOG_WARN(::core::LogCategory::Console, "Could not open script/config file '{}'", pathStr);
+        return false;
+    }
+
+    std::string line;
+    size_t executedCount = 0;
+
+    while (std::getline(file, line)) {
+        // Strip trailing \r on Windows
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+
+        // Execute valid non-empty non-comment lines
+        if (!line.empty()) {
+            ExecuteCommand(line);
+            ++executedCount;
+        }
+    }
+
+    file.close();
+    LOG_INFO(::core::LogCategory::General, "Executed {} commands from config '{}'", executedCount, pathStr);
     return true;
 }
 

@@ -1,10 +1,15 @@
 #include "ClientApp.hpp"
 #include "core/CrashHandler.hpp"
+#include "core/BuildVersion.hpp"
 #include <iostream>
 
 int main(int argc, char* argv[]) {
     // 0. Initialize comprehensive Windows crash and minidump handler
     core::CrashHandler::Init();
+
+    std::cout << "==========================================================" << std::endl;
+    std::cout << "  Tactical Shooter Client (" << core::version::GetFullString() << ")" << std::endl;
+    std::cout << "==========================================================" << std::endl;
 
     const char* backend = nullptr;
     for (int i = 1; i < argc; ++i) {

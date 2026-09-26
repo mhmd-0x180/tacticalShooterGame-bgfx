@@ -95,6 +95,10 @@ struct WeaponDef {
 static_assert(std::is_standard_layout_v<WeaponDef> && std::is_trivially_copyable_v<WeaponDef>,
               "WeaponDef must be standard layout POD!");
 
+// Buffer tolerance window for semi-auto rapid clicks:
+// Only clicks within this many ticks (~40ms at 128Hz) before cooldown finishes are buffered.
+inline constexpr uint32_t kSemiAutoBufferWindowTicks = 5;
+
 // -----------------------------------------------------------------------------
 // 2. Weapon State (Runtime Sibling Struct from PlayerStateHot)
 // -----------------------------------------------------------------------------
@@ -104,6 +108,7 @@ struct WeaponState {
     uint32_t lastFireTick{0};
     uint32_t reloadStartTick{0};
     uint32_t shotsFiredThisBurst{0};     // drives BOTH System A table index AND is reset by patternResetTicks
+    uint32_t pendingSemiAutoPressTick{0};// Tick when the buffered semi-auto click occurred
     bool isReloading{false};
     bool wasAttackHeldLastTick{false};   // tracked HERE internally
     bool pendingSemiAutoFire{false};     // buffers rapid-fire clicks during fire-rate cooldown

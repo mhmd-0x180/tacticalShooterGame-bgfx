@@ -1,4 +1,5 @@
 #include "core/CrashHandler.hpp"
+#include "core/BuildVersion.hpp"
 
 #if defined(_WIN32) || defined(_WIN64)
 
@@ -726,6 +727,10 @@ LONG WINAPI TopLevelExceptionFilter(EXCEPTION_POINTERS* pException) noexcept {
     WriteLogFormatted(hLogFile, "======================================================================\n");
     WriteLogFormatted(hLogFile, "                      CRASH REPORT DETECTED                           \n");
     WriteLogFormatted(hLogFile, "======================================================================\n");
+    const auto fullVer = core::version::GetFullString();
+    const auto commitHash = core::version::GetCommitHash();
+    WriteLogFormatted(hLogFile, "Build:       %.*s\n", static_cast<int>(fullVer.size()), fullVer.data());
+    WriteLogFormatted(hLogFile, "Git Commit:  %.*s (Dirty: %s)\n", static_cast<int>(commitHash.size()), commitHash.data(), core::version::IsDirty() ? "true" : "false");
     WriteLogFormatted(hLogFile, "Time:        %s\n", timeStr);
     WriteLogFormatted(hLogFile, "Process ID:  %lu\n",
                       static_cast<unsigned long>(GetCurrentProcessId()));

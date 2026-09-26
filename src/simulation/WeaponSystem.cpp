@@ -218,11 +218,24 @@ FireResult StepWeapon(
     state.wasAttackHeldLastTick  = currentAttackHeld;
 
     // For semi-auto weapons:
-    // When the user clicks (fresh press), we set pendingSemiAutoFire = true.
-    // It remains true until a shot actually executes (or weapon reloads), ensuring fast clicks always fire as soon as cooldown finishes.
+    // 1. A fresh click triggers or buffers a shot.
+    // 2. If the user clicked way too early (before the tolerance window), or if they release the button early,
+    //    we discard stale buffer entries so double-clicks don't cause ghost delayed shots.
     if (!def.isAutomatic) {
         if (isFreshPress) {
+            // Buffer the click and timestamp when it occurred
             state.pendingSemiAutoFire = true;
+            state.pendingSemiAutoPressTick = currentTick;
+        } else if (state.pendingSemiAutoFire) {
+            // If the buffer has expired (> kSemiAutoBufferWindowTicks) or user let go of attack, clear it
+            const bool cooldownReady = (state.lastFireTick == 0) || ((currentTick - state.lastFireTick) >= def.fireIntervalTicks);
+            if (!cooldownReady) {
+                const uint32_t ticksUntilReady = def.fireIntervalTicks - (currentTick - state.lastFireTick);
+                // Only keep buffer if we are within the tolerance window before next shot
+                if (ticksUntilReady > kSemiAutoBufferWindowTicks && !currentAttackHeld) {
+                    state.pendingSemiAutoFire = false;
+                }
+            }
         }
     }
 
@@ -251,6 +264,7 @@ FireResult StepWeapon(
     if (reloadPressed && !state.isReloading && state.reserveAmmo > 0 && state.currentAmmoInMag < def.magazineSize) {
         state.isReloading = true;
         state.reloadStartTick = currentTick;
+        state.pendingSemiAutoFire = false;
         return {};
     }
 
@@ -284,6 +298,7 @@ FireResult StepWeapon(
         if (state.reserveAmmo > 0 && !state.isReloading) {
             state.isReloading = true;
             state.reloadStartTick = currentTick;
+            state.pendingSemiAutoFire = false;
         }
         return {};
     }
@@ -296,6 +311,7 @@ FireResult StepWeapon(
     // Consume buffered semi-auto click on successful shot
     if (!def.isAutomatic) {
         state.pendingSemiAutoFire = false;
+        state.pendingSemiAutoPressTick = 0;
     }
 
     // f. On successful fire:

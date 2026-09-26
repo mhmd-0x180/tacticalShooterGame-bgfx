@@ -53,6 +53,15 @@ struct DebugTabModel {
     bool svCheats{false};
     float fakePing{0.0f};
     float fakeLoss{0.0f};
+
+    // First-person viewmodel positioning & orientation
+    float vmOffsetX{0.0f};
+    float vmOffsetY{0.0f};
+    float vmOffsetZ{0.0f};
+    float vmPitch{0.0f};
+    float vmYaw{0.0f};
+    float vmRoll{0.0f};
+    float vmFov{60.0f};
 };
 
 /// Fully functional data model for the Audio tab
@@ -158,6 +167,8 @@ private:
     BuyTabModel                         m_buyModel{};
     DebugTabModel                       m_debugModel{};
     AudioTabModel                       m_audioModel{};
+    std::string                         m_buildVersionStr{};
+    std::string                         m_buildFullStr{};
 
     WeaponSelectCallback                m_weaponSelectCb{};
 };

@@ -135,5 +135,87 @@
             </div>
         </div>
     </div>
+
+    <!-- First-Person ViewModel Controls -->
+    <div class="settings-section">
+        <div class="section-title">VIEWMODEL FRAMING &amp; ORIENTATION</div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">ViewModel Horizontal Offset X [viewmodel_offset_x]</div>
+                <div class="row-desc">Shifts weapon right (+) or left (-) in camera view-space</div>
+            </div>
+            <div class="row-control">
+                <input type="range" min="-0.2" max="0.2" step="0.005" data-value="debug.vmOffsetX" data-event-change="sync_debug" />
+                <span class="control-val">{{ debug.vmOffsetX }} m</span>
+            </div>
+        </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">ViewModel Vertical Offset Y [viewmodel_offset_y]</div>
+                <div class="row-desc">Raises (+) or lowers (-) weapon in camera view-space</div>
+            </div>
+            <div class="row-control">
+                <input type="range" min="-0.2" max="0.2" step="0.005" data-value="debug.vmOffsetY" data-event-change="sync_debug" />
+                <span class="control-val">{{ debug.vmOffsetY }} m</span>
+            </div>
+        </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">ViewModel Depth Offset Z [viewmodel_offset_z]</div>
+                <div class="row-desc">Pushes forward (+) or brings closer to camera (-)</div>
+            </div>
+            <div class="row-control">
+                <input type="range" min="-0.2" max="0.2" step="0.005" data-value="debug.vmOffsetZ" data-event-change="sync_debug" />
+                <span class="control-val">{{ debug.vmOffsetZ }} m</span>
+            </div>
+        </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">ViewModel Yaw Angle [viewmodel_yaw]</div>
+                <div class="row-desc">Rotates weapon left/right towards screen center / crosshair</div>
+            </div>
+            <div class="row-control">
+                <input type="range" min="-45" max="45" step="0.5" data-value="debug.vmYaw" data-event-change="sync_debug" />
+                <span class="control-val">{{ debug.vmYaw }} deg</span>
+            </div>
+        </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">ViewModel Pitch Angle [viewmodel_pitch]</div>
+                <div class="row-desc">Tilts weapon muzzle up (+) or down (-)</div>
+            </div>
+            <div class="row-control">
+                <input type="range" min="-30" max="30" step="0.5" data-value="debug.vmPitch" data-event-change="sync_debug" />
+                <span class="control-val">{{ debug.vmPitch }} deg</span>
+            </div>
+        </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">ViewModel Roll Cant [viewmodel_roll]</div>
+                <div class="row-desc">Tactical inward/outward weapon roll cant</div>
+            </div>
+            <div class="row-control">
+                <input type="range" min="-30" max="30" step="0.5" data-value="debug.vmRoll" data-event-change="sync_debug" />
+                <span class="control-val">{{ debug.vmRoll }} deg</span>
+            </div>
+        </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">ViewModel FOV [viewmodel_fov]</div>
+                <div class="row-desc">Independent first-person weapon camera field of view</div>
+            </div>
+            <div class="row-control">
+                <input type="range" min="40" max="90" step="1" data-value="debug.vmFov" data-event-change="sync_debug" />
+                <span class="control-val">{{ debug.vmFov }} deg</span>
+            </div>
+        </div>
+    </div>
 </body>
 </rml>

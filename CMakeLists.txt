@@ -129,6 +129,63 @@ else()
 endif()
 
 # -----------------------------------------------------------------------------
+# Automatic AAA Build Version Header Generation
+# -----------------------------------------------------------------------------
+set(BUILD_VERSION_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/src/core/BuildVersion.gen.hpp")
+
+# Determine build metadata variables
+if(WIN32)
+    set(BUILD_PLATFORM_STR "Windows")
+elseif(APPLE)
+    set(BUILD_PLATFORM_STR "macOS")
+elseif(UNIX)
+    set(BUILD_PLATFORM_STR "Linux")
+else()
+    set(BUILD_PLATFORM_STR "${CMAKE_SYSTEM_NAME}")
+endif()
+
+if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(BUILD_ARCH_STR "x64")
+else()
+    set(BUILD_ARCH_STR "x86")
+endif()
+
+set(BUILD_COMPILER_STR "${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")
+set(BUILD_CONFIG_STR "$<IF:$<BOOL:$<CONFIG>>,$<CONFIG>,${CMAKE_BUILD_TYPE}>")
+
+# Execute generation at configure time so headers exist immediately
+execute_process(
+    COMMAND ${CMAKE_COMMAND}
+        -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+        -DOUTPUT_FILE=${BUILD_VERSION_HEADER}
+        -DVERSION_MAJOR=${PROJECT_VERSION_MAJOR}
+        -DVERSION_MINOR=${PROJECT_VERSION_MINOR}
+        -DVERSION_PATCH=${PROJECT_VERSION_PATCH}
+        -DBUILD_CONFIG=${CMAKE_BUILD_TYPE}
+        -DBUILD_PLATFORM=${BUILD_PLATFORM_STR}
+        -DBUILD_ARCH=${BUILD_ARCH_STR}
+        -DBUILD_COMPILER=${BUILD_COMPILER_STR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateBuildVersion.cmake
+)
+
+# Custom target executed on every build so commit hash / dirty state updates seamlessly
+add_custom_target(generate_build_version
+    COMMAND ${CMAKE_COMMAND}
+        -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+        -DOUTPUT_FILE=${BUILD_VERSION_HEADER}
+        -DVERSION_MAJOR=${PROJECT_VERSION_MAJOR}
+        -DVERSION_MINOR=${PROJECT_VERSION_MINOR}
+        -DVERSION_PATCH=${PROJECT_VERSION_PATCH}
+        -DBUILD_CONFIG=${CMAKE_BUILD_TYPE}
+        -DBUILD_PLATFORM=${BUILD_PLATFORM_STR}
+        -DBUILD_ARCH=${BUILD_ARCH_STR}
+        -DBUILD_COMPILER=${BUILD_COMPILER_STR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateBuildVersion.cmake
+    BYPRODUCTS ${BUILD_VERSION_HEADER}
+    COMMENT "Checking and generating build version metadata..."
+)
+
+# -----------------------------------------------------------------------------
 # System & Graphics Dependencies
 # -----------------------------------------------------------------------------
 find_package(Threads REQUIRED)
@@ -216,6 +273,7 @@ endif()
 # -----------------------------------------------------------------------------
 add_library(simulation STATIC
     src/core/CrashHandler.cpp
+    src/core/BuildVersion.cpp
     src/core/Logger.cpp
     src/core/ConsoleVariables.cpp
     src/simulation/PlayerController.cpp

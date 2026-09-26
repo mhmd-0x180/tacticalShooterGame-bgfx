@@ -1,6 +1,6 @@
 /*
  * menu_shell.rcss
- * Tactical Dark Cyberpunk Theme for Settings & In-Game Pause Menu
+ * Monochrome High-Contrast Tactical Theme for Settings & In-Game Pause Menu
  * Shared stylesheet for menu shell and all tab partial documents.
  */
 
@@ -12,7 +12,7 @@ body {
     width: 100%;
     height: 100%;
     background: transparent;
-    color: #cbd5e1;
+    color: #e5e5e5;
 }
 
 div {
@@ -31,7 +31,7 @@ span {
     left: 0;
     width: 100%;
     height: 100%;
-    background-color: #06090fe6;
+    background-color: #000000e6;
     display: block;
 }
 
@@ -42,9 +42,9 @@ span {
     left: 0;
     bottom: 0;
     width: 270px;
-    background-color: #080c14f8;
+    background-color: #0d0d0d;
     border-right-width: 1px;
-    border-right-color: #1e293b;
+    border-right-color: #262626;
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
@@ -54,20 +54,20 @@ span {
 .sidebar-header {
     padding: 30px 24px 20px 24px;
     border-bottom-width: 1px;
-    border-bottom-color: #1e293b66;
+    border-bottom-color: #262626;
 }
 
 .game-logo {
     font-size: 20px;
     font-weight: bold;
-    color: #00e5ff;
+    color: #ffffff;
     letter-spacing: 3px;
 }
 
 .game-sub {
     font-size: 10px;
     font-weight: bold;
-    color: #64748b;
+    color: #737373;
     letter-spacing: 2px;
     margin-top: 4px;
 }
@@ -88,7 +88,7 @@ span {
     border-width: 0;
     border-left-width: 3px;
     border-left-color: transparent;
-    color: #8fa3b8;
+    color: #8c8c8c;
     font-family: "Roboto Mono";
     font-size: 12px;
     font-weight: bold;
@@ -98,57 +98,57 @@ span {
 }
 
 .nav-btn:hover {
-    background-color: #00e5ff14;
-    color: #00e5ff;
-    border-left-color: #00e5ff80;
+    background-color: #1a1a1a;
+    color: #ffffff;
+    border-left-color: #737373;
 }
 
 .nav-btn.active {
-    background-color: #00e5ff24;
-    color: #00e5ff;
-    border-left-color: #00e5ff;
+    background-color: #222222;
+    color: #ffffff;
+    border-left-color: #ffffff;
 }
 
 .nav-btn-buy:hover {
-    background-color: #10b98114;
-    color: #10b981;
-    border-left-color: #10b98180;
+    background-color: #1a1a1a;
+    color: #ffffff;
+    border-left-color: #737373;
 }
 
 .nav-btn-buy.active {
-    background-color: #10b98124;
-    color: #10b981;
-    border-left-color: #10b981;
+    background-color: #222222;
+    color: #ffffff;
+    border-left-color: #ffffff;
 }
 
 .nav-btn-debug:hover {
-    background-color: #f59e0b14;
-    color: #f59e0b;
-    border-left-color: #f59e0b80;
+    background-color: #1a1a1a;
+    color: #ffffff;
+    border-left-color: #737373;
 }
 
 .nav-btn-debug.active {
-    background-color: #f59e0b24;
-    color: #f59e0b;
-    border-left-color: #f59e0b;
+    background-color: #222222;
+    color: #ffffff;
+    border-left-color: #ffffff;
 }
 
 .sidebar-footer {
     padding: 20px;
     border-top-width: 1px;
-    border-top-color: #1e293b66;
-    background-color: #060a10;
+    border-top-color: #262626;
+    background-color: #080808;
 }
 
 .quit-btn {
     display: block;
     width: 100%;
     padding: 12px 16px;
-    background-color: #ef44441f;
+    background-color: #1a1a1a;
     border-width: 1px;
-    border-color: #ef444455;
+    border-color: #333333;
     border-radius: 4px;
-    color: #fca5a5;
+    color: #cccccc;
     font-family: "Roboto Mono";
     font-size: 12px;
     font-weight: bold;
@@ -159,21 +159,22 @@ span {
 }
 
 .quit-btn:hover {
-    background-color: #ef4444;
-    border-color: #f87171;
-    color: #ffffff;
+    background-color: #ffffff;
+    border-color: #ffffff;
+    color: #000000;
 }
 
 .quit-btn:active {
-    background-color: #dc2626;
+    background-color: #d4d4d4;
 }
 
 .build-info {
     font-size: 10px;
-    color: #475569;
+    color: #525252;
     text-align: center;
     margin-top: 12px;
-    letter-spacing: 1px;
+    letter-spacing: 0.5px;
+    white-space: nowrap;
 }
 
 /* ── Content Viewport (Tab documents positioned on right) ────── */
@@ -185,7 +186,7 @@ body.menu-tab-body {
     bottom: 0;
     background: transparent;
     overflow-y: auto;
-    overflow-x: hidden; /* FIX: Prevents content from spilling off-screen */
+    overflow-x: hidden;
     padding: 40px 50px;
     box-sizing: border-box;
     z-index: 5;
@@ -193,40 +194,40 @@ body.menu-tab-body {
 
 /* ── Typography & Headers ────────────────────────────────────── */
 .tab-header {
-    max-width: 900px;         /* FIX: Prevents header/content from stretching to the far window edge */
+    max-width: 900px;
     margin-bottom: 24px;
     border-bottom-width: 1px;
-    border-bottom-color: #1e293b;
+    border-bottom-color: #262626;
     padding-bottom: 14px;
 }
 
 .tab-title {
     font-size: 22px;
     font-weight: bold;
-    color: #00e5ff;
+    color: #ffffff;
     letter-spacing: 2px;
 }
 
 .tab-title-debug {
-    color: #f59e0b;
+    color: #ffffff;
 }
 
 .tab-subtitle {
     font-size: 11px;
-    color: #64748b;
+    color: #737373;
     margin-top: 4px;
     letter-spacing: 1px;
 }
 
 .settings-section {
-    max-width: 900px;         /* FIX: Prevents rows from stretching to the far window edge, which pushed row-control off-screen */
+    max-width: 900px;
     margin-bottom: 28px;
 }
 
 .section-title {
     font-size: 13px;
     font-weight: bold;
-    color: #e2e8f0;
+    color: #ffffff;
     letter-spacing: 1.5px;
     margin-bottom: 12px;
     padding-left: 4px;
@@ -238,38 +239,38 @@ body.menu-tab-body {
     flex-direction: row;
     justify-content: space-between;
     align-items: center;
-    flex-wrap: wrap;          /* FIX: Allows wrapping on small screens */
-    gap: 10px;                /* FIX: Replaces margin-left */
+    flex-wrap: wrap;
+    gap: 10px;
     padding: 12px 16px;
     margin-bottom: 8px;
-    background-color: #0f172a88;
+    background-color: #121212;
     border-width: 1px;
-    border-color: #1e293b80;
+    border-color: #262626;
     border-radius: 4px;
     box-sizing: border-box;
 }
 
 .settings-row:hover {
-    border-color: #334155;
-    background-color: #0f172acc;
+    border-color: #404040;
+    background-color: #171717;
 }
 
 .row-info {
     display: flex;
     flex-direction: column;
     flex-grow: 1;
-    min-width: 0;             /* FIX: Allows text to wrap and shrink */
+    min-width: 0;
 }
 
 .row-label {
     font-size: 13px;
     font-weight: bold;
-    color: #f1f5f9;
+    color: #ffffff;
 }
 
 .row-desc {
     font-size: 11px;
-    color: #64748b;
+    color: #737373;
     margin-top: 3px;
 }
 
@@ -277,17 +278,16 @@ body.menu-tab-body {
     display: flex;
     flex-direction: row;
     align-items: center;
-    flex-shrink: 0;           /* FIX: Don't let this collapse when sizing is ambiguous */
+    flex-shrink: 0;
     width: auto;
-    min-width: 150px;         /* FIX: Gives the flex item a definite size to lay children out against */
+    min-width: 150px;
     justify-content: flex-end;
-    /* margin-left: 20px; REMOVED: Handled by gap on parent */
 }
 
 .control-val {
     font-size: 12px;
     font-weight: bold;
-    color: #38bdf8;
+    color: #ffffff;
     min-width: 65px;
     text-align: right;
     margin-left: 10px;
@@ -297,84 +297,87 @@ body.menu-tab-body {
 input[type="checkbox"] {
     width: 20px;
     height: 20px;
-    background-color: #141b26;
+    background-color: #1a1a1a;
     border-width: 1px;
-    border-color: #334155;
+    border-color: #404040;
     border-radius: 3px;
     cursor: pointer;
 }
 
 input[type="checkbox"]:hover {
-    border-color: #00e5ff;
+    border-color: #737373;
 }
 
 input[type="checkbox"]:checked {
-    background-color: #00e5ff;
-    border-color: #38bdf8;
+    background-color: #ffffff;
+    border-color: #ffffff;
 }
 
 input[type="range"] {
-    width: 180px;             /* FIX: Fixed width — % collapsed to 0 inside shrink-to-fit .row-control */
-    height: 20px;
+    width: 180px;
+    height: 16px;
+    cursor: pointer;
 }
 
 input[type="range"] slidertrack {
     height: 6px;
-    background-color: #1e293b;
+    margin-top: 5px;
+    background-color: #262626;
     border-radius: 3px;
+    cursor: pointer;
 }
 
 input[type="range"] sliderbar {
-    width: 14px;
-    height: 14px;
-    margin-top: -4px;
-    background-color: #00e5ff;
-    border-radius: 7px;
+    width: 16px;
+    height: 16px;
+    margin-top: 0px;
+    background-color: #e5e5e5;
+    border-radius: 8px;
     cursor: pointer;
 }
 
 input[type="range"] sliderbar:hover {
-    background-color: #38bdf8;
-}
-
-input[type="range"] sliderbar:active {
     background-color: #ffffff;
 }
 
+input[type="range"] sliderbar:active {
+    background-color: #a3a3a3;
+}
+
 select {
-    background-color: #141b26;
+    background-color: #171717;
     border-width: 1px;
-    border-color: #334155;
+    border-color: #333333;
     border-radius: 4px;
-    color: #f1f5f9;
+    color: #ffffff;
     padding: 6px 12px;
-    width: 180px;             /* FIX: Fixed width — % collapsed to 0 inside shrink-to-fit .row-control */
+    width: 180px;
     font-size: 12px;
     font-family: "Roboto Mono";
     cursor: pointer;
 }
 
 select:hover {
-    border-color: #00e5ff;
+    border-color: #737373;
 }
 
 select selectbox {
-    background-color: #0b101b;
+    background-color: #0d0d0d;
     border-width: 1px;
-    border-color: #00e5ff66;
+    border-color: #404040;
     border-radius: 4px;
     padding: 4px 0;
 }
 
 select selectbox option {
     padding: 6px 12px;
-    color: #cbd5e1;
+    color: #cccccc;
     font-size: 12px;
 }
 
 select selectbox option:hover {
-    background-color: #00e5ff24;
-    color: #00e5ff;
+    background-color: #262626;
+    color: #ffffff;
 }
 
 /* ── Keybind Table (Controls Tab) ────────────────────────────── */
@@ -390,26 +393,26 @@ select selectbox option:hover {
     flex-direction: row;
     justify-content: space-between;
     align-items: center;
-    flex-wrap: wrap;          /* FIX: Allows wrapping on small screens */
-    gap: 10px;                /* FIX: Adds spacing */
+    flex-wrap: wrap;
+    gap: 10px;
     padding: 10px 16px;
-    background-color: #0f172a66;
+    background-color: #121212;
     border-bottom-width: 1px;
-    border-bottom-color: #1e293b44;
+    border-bottom-color: #262626;
 }
 
 .keybind-action {
-    color: #cbd5e1;
+    color: #e5e5e5;
     font-size: 12px;
 }
 
 .keybind-key {
-    background-color: #1e293b;
+    background-color: #1f1f1f;
     border-width: 1px;
-    border-color: #334155;
+    border-color: #333333;
     border-radius: 3px;
     padding: 4px 10px;
-    color: #38bdf8;
+    color: #ffffff;
     font-weight: bold;
     font-size: 11px;
 }
@@ -418,9 +421,9 @@ select selectbox option:hover {
 .crosshair-preview-box {
     width: 100%;
     height: 180px;
-    background-color: #070a10;
+    background-color: #0d0d0d;
     border-width: 1px;
-    border-color: #1e293b;
+    border-color: #262626;
     border-radius: 6px;
     margin-bottom: 24px;
     position: relative;
@@ -435,7 +438,7 @@ select selectbox option:hover {
     right: 0;
     top: 50%;
     height: 1px;
-    background-color: #1e293b33;
+    background-color: #262626;
 }
 
 .preview-grid-line-y {
@@ -444,7 +447,7 @@ select selectbox option:hover {
     bottom: 0;
     left: 50%;
     width: 1px;
-    background-color: #1e293b33;
+    background-color: #262626;
 }
 
 .crosshair-center-dot {
@@ -455,7 +458,7 @@ select selectbox option:hover {
     height: 2px;
     margin-left: -1px;
     margin-top: -1px;
-    background-color: #00ff66;
+    background-color: #ffffff;
 }
 
 .crosshair-bar-top {
@@ -466,7 +469,7 @@ select selectbox option:hover {
     height: 7px;
     margin-left: -1px;
     margin-top: -11px;
-    background-color: #00ff66;
+    background-color: #ffffff;
 }
 
 .crosshair-bar-bottom {
@@ -477,7 +480,7 @@ select selectbox option:hover {
     height: 7px;
     margin-left: -1px;
     margin-top: 4px;
-    background-color: #00ff66;
+    background-color: #ffffff;
 }
 
 .crosshair-bar-left {
@@ -488,7 +491,7 @@ select selectbox option:hover {
     height: 2px;
     margin-left: -11px;
     margin-top: -1px;
-    background-color: #00ff66;
+    background-color: #ffffff;
 }
 
 .crosshair-bar-right {
@@ -499,7 +502,7 @@ select selectbox option:hover {
     height: 2px;
     margin-left: 4px;
     margin-top: -1px;
-    background-color: #00ff66;
+    background-color: #ffffff;
 }
 
 /* ── Scrollbars ─────────────────────────────────────────────── */
@@ -508,17 +511,17 @@ scrollbarvertical {
 }
 
 scrollbarvertical slidertrack {
-    background-color: #070a10;
+    background-color: #0d0d0d;
 }
 
 scrollbarvertical sliderbar {
-    background-color: #1e293b;
+    background-color: #262626;
     border-radius: 2px;
     width: 8px;
 }
 
 scrollbarvertical sliderbar:hover {
-    background-color: #334155;
+    background-color: #404040;
 }
 
 scrollbarvertical sliderarrowdec,

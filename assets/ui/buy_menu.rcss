@@ -1,6 +1,6 @@
 /*
  * buy_menu.rcss
- * Styling for the dedicated standalone CS / Valorant tactical arsenal buy menu
+ * Minimalist monochrome (black / dark gray / white) tactical buy menu styling
  */
 
 #buy-backdrop {
@@ -9,7 +9,7 @@
     left: 0;
     width: 100%;
     height: 100%;
-    background-color: #040810ee;
+    background-color: #000000dd;
     display: flex;
     justify-content: center;
     align-items: center;
@@ -18,17 +18,16 @@
 }
 
 .buy-modal-container {
-    width: 960px;
+    width: 920px;
     max-width: 95%;
-    max-height: 90%;
-    background-color: #0b1120f2;
+    background-color: #0d0d0d;
     border-width: 1px;
-    border-color: #10b98166;
-    border-radius: 8px;
+    border-color: #262626;
+    border-radius: 6px;
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
-    padding: 24px 30px;
+    padding: 24px 28px;
 }
 
 /* ── Modal Header ────────────────────────────────────────────── */
@@ -38,9 +37,9 @@
     justify-content: space-between;
     align-items: center;
     border-bottom-width: 1px;
-    border-bottom-color: #1e293b;
-    padding-bottom: 16px;
-    margin-bottom: 20px;
+    border-bottom-color: #262626;
+    padding-bottom: 14px;
+    margin-bottom: 22px;
 }
 
 .buy-header-left {
@@ -49,109 +48,75 @@
 }
 
 .buy-title {
-    font-size: 24px;
+    font-size: 22px;
     font-weight: bold;
-    color: #10b981;
+    color: #ffffff;
     letter-spacing: 2px;
-}
-
-.buy-subtitle {
-    font-size: 11px;
-    color: #64748b;
-    margin-top: 4px;
-    letter-spacing: 1px;
 }
 
 .buy-header-right {
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 16px;
+    gap: 14px;
 }
 
 .credits-badge {
-    background-color: #064e3b44;
+    background-color: #1a1a1a;
     border-width: 1px;
-    border-color: #10b98188;
+    border-color: #333333;
     border-radius: 4px;
-    padding: 8px 16px;
-    font-size: 13px;
+    padding: 6px 14px;
+    font-size: 12px;
     font-weight: bold;
-    color: #a7f3d0;
+    color: #888888;
     letter-spacing: 1px;
 }
 
 .credits-val {
-    color: #34d399;
-    font-size: 15px;
+    color: #ffffff;
+    font-size: 14px;
 }
 
 .buy-close-btn {
-    background-color: #ef444422;
+    background-color: #1a1a1a;
     border-width: 1px;
-    border-color: #ef444488;
+    border-color: #333333;
     border-radius: 4px;
-    color: #fca5a5;
+    color: #cccccc;
     font-family: "Roboto Mono";
     font-size: 11px;
     font-weight: bold;
     letter-spacing: 1px;
-    padding: 8px 14px;
+    padding: 7px 12px;
     cursor: pointer;
 }
 
 .buy-close-btn:hover {
-    background-color: #ef4444cc;
-    border-color: #ef4444;
-    color: #ffffff;
+    background-color: #ffffff;
+    border-color: #ffffff;
+    color: #000000;
 }
 
-/* ── Scrollable Content Area ─────────────────────────────────── */
-.buy-content-scroll {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-    overflow-y: auto;
-    overflow-x: hidden;
-    padding-right: 8px;
-    flex-grow: 1;
-}
-
-.buy-section {
-    display: flex;
-    flex-direction: column;
-}
-
-.buy-section-title {
-    font-size: 12px;
-    font-weight: bold;
-    color: #94a3b8;
-    letter-spacing: 1.5px;
-    margin-bottom: 10px;
-    padding-left: 2px;
-}
-
-.category-icon {
-    color: #10b981;
-    font-size: 14px;
-    margin-right: 4px;
-}
-
+/* ── Weapon Grid & Square Cards ──────────────────────────────── */
 .weapon-grid {
     display: flex;
     flex-direction: row;
-    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
     gap: 16px;
     width: 100%;
+    margin-bottom: 20px;
 }
 
 .weapon-card {
-    width: 430px;
-    background-color: #0f172a99;
+    width: 200px;
+    height: 200px;
+    background-color: #141414;
     border-width: 1px;
-    border-color: #1e293b;
+    border-color: #262626;
     border-radius: 6px;
-    padding: 14px 18px;
+    padding: 16px;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
@@ -160,54 +125,39 @@
 }
 
 .weapon-card:hover {
-    border-color: #10b98188;
-    background-color: #0f172acc;
+    border-color: #666666;
+    background-color: #1f1f1f;
 }
 
 .weapon-card.equipped {
-    border-color: #10b981;
+    border-color: #ffffff;
     border-width: 2px;
-    background-color: #064e3b33;
-}
-
-.card-header {
-    display: flex;
-    flex-direction: row;
-    justify-content: space-between;
-    align-items: center;
-    border-bottom-width: 1px;
-    border-bottom-color: #1e293b80;
-    padding-bottom: 6px;
-    margin-bottom: 6px;
+    background-color: #222222;
 }
 
 .weapon-name {
-    font-size: 15px;
+    font-size: 18px;
     font-weight: bold;
-    color: #f8fafc;
+    color: #ffffff;
     letter-spacing: 1.5px;
+    text-align: center;
+    margin-top: 4px;
+    margin-bottom: 2px;
 }
 
 .weapon-cost {
-    font-size: 14px;
+    font-size: 15px;
     font-weight: bold;
-    color: #10b981;
+    color: #a3a3a3;
     letter-spacing: 1px;
-}
-
-.weapon-badge {
-    font-size: 10px;
-    font-weight: bold;
-    color: #64748b;
-    letter-spacing: 1px;
+    text-align: center;
     margin-bottom: 10px;
 }
 
 .weapon-stats {
     display: flex;
     flex-direction: column;
-    gap: 5px;
-    margin-bottom: 14px;
+    gap: 6px;
 }
 
 .stat-row {
@@ -218,52 +168,43 @@
 }
 
 .stat-label {
-    color: #64748b;
+    color: #737373;
     font-weight: bold;
-    letter-spacing: 1px;
+    letter-spacing: 0.5px;
 }
 
 .stat-val {
-    color: #cbd5e1;
+    color: #e5e5e5;
     font-weight: bold;
 }
 
-.highlight-dmg {
-    color: #ef4444;
-}
-
-.highlight-acc {
-    color: #38bdf8;
-}
-
-.buy-btn {
-    display: block;
-    width: 100%;
-    padding: 8px 14px;
-    background-color: #10b98122;
-    border-width: 1px;
-    border-color: #10b98188;
-    border-radius: 4px;
-    color: #6ee7b7;
-    font-family: "Roboto Mono";
-    font-size: 11px;
-    font-weight: bold;
-    letter-spacing: 1.5px;
-    text-align: center;
-    cursor: pointer;
-    box-sizing: border-box;
-}
-
-.buy-btn:hover {
-    background-color: #10b98144;
-    border-color: #10b981;
+.stat-dmg {
     color: #ffffff;
 }
 
-.weapon-card.equipped .buy-btn {
-    background-color: #10b981;
-    border-color: #10b981;
-    color: #022c22;
+.card-footer {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 22px;
+    margin-top: 6px;
+}
+
+.status-indicator {
+    display: none;
+    font-size: 10px;
+    font-weight: bold;
+    color: #000000;
+    letter-spacing: 1.5px;
+    background-color: #ffffff;
+    border-width: 1px;
+    border-color: #ffffff;
+    border-radius: 3px;
+    padding: 2px 8px;
+}
+
+.weapon-card.equipped .status-indicator {
+    display: inline-block;
 }
 
 /* ── Modal Footer ────────────────────────────────────────────── */
@@ -273,18 +214,17 @@
     justify-content: space-between;
     align-items: center;
     border-top-width: 1px;
-    border-top-color: #1e293b;
+    border-top-color: #262626;
     padding-top: 14px;
-    margin-top: 16px;
 }
 
 .footer-hint {
-    font-size: 10px;
-    color: #64748b;
+    font-size: 11px;
+    color: #737373;
     letter-spacing: 1px;
 }
 
 .key-hint {
-    color: #38bdf8;
+    color: #ffffff;
     font-weight: bold;
 }

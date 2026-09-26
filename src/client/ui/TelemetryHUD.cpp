@@ -1,4 +1,5 @@
 #include "TelemetryHUD.hpp"
+#include "core/ConsoleVariables.hpp"
 
 #include <iostream>
 #include <cstdio>
@@ -99,10 +100,15 @@ bool TelemetryHUD::Initialize(Rml::Context* context, const std::string& rmlPath)
         return false;
     }
 
-    m_document->Show();
-    m_visible = true;
+    const bool showTelemetry = core::cl_showtelemetry.GetBool();
+    m_visible = showTelemetry;
+    if (m_visible) {
+        m_document->Show();
+    } else {
+        m_document->Hide();
+    }
 
-    std::cout << "[TelemetryHUD] Telemetry HUD initialized and bound successfully." << std::endl;
+    std::cout << "[TelemetryHUD] Telemetry HUD initialized (visible: " << (m_visible ? "true" : "false") << ")." << std::endl;
     return true;
 }
 

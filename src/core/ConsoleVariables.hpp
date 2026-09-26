@@ -197,6 +197,11 @@ public:
 
     [[nodiscard]] bool AreCheatsAllowed() const noexcept;
 
+    /// Configuration File Persistence (Valve / Source Engine style autoexec / config.cfg)
+    bool SaveConfigFile(std::string_view filePath = "config.cfg") const noexcept;
+    bool LoadConfigFile(std::string_view filePath = "config.cfg") noexcept;
+    bool ExecuteConfigFile(std::string_view filePath) noexcept;
+
     template <typename Fn>
     void ForEachCVar(Fn&& fn) {
         std::lock_guard<std::recursive_mutex> lock(m_mutex);
@@ -248,6 +253,18 @@ inline CVar* FindCVar(uint32_t nameHash) noexcept {
     return CVarRegistry::Instance().FindCVar(nameHash);
 }
 
+inline bool SaveConfigFile(std::string_view filePath = "config.cfg") noexcept {
+    return CVarRegistry::Instance().SaveConfigFile(filePath);
+}
+
+inline bool LoadConfigFile(std::string_view filePath = "config.cfg") noexcept {
+    return CVarRegistry::Instance().LoadConfigFile(filePath);
+}
+
+inline bool ExecuteConfigFile(std::string_view filePath) noexcept {
+    return CVarRegistry::Instance().ExecuteConfigFile(filePath);
+}
+
 namespace ConsoleVariables {
     inline bool GetBool(std::string_view name, bool defaultVal = false) noexcept {
         auto* cvar = FindCVar(name);
@@ -287,5 +304,12 @@ DECLARE_CVAR(volume_weapon);
 DECLARE_CVAR(volume_footstep);
 DECLARE_CVAR(volume_ui);
 DECLARE_CVAR(volume_ambient);
+DECLARE_CVAR(viewmodel_offset_x);
+DECLARE_CVAR(viewmodel_offset_y);
+DECLARE_CVAR(viewmodel_offset_z);
+DECLARE_CVAR(viewmodel_pitch);
+DECLARE_CVAR(viewmodel_yaw);
+DECLARE_CVAR(viewmodel_roll);
+DECLARE_CVAR(viewmodel_fov);
 
 } // namespace core

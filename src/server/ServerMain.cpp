@@ -27,6 +27,7 @@
 
 #include "core/CrashHandler.hpp"
 #include "core/ConsoleVariables.hpp"
+#include "core/BuildVersion.hpp"
 #include "core/GltfLoader.hpp"
 #include "core/StateVerification.hpp"
 #include "core/BitStream.hpp"
@@ -655,6 +656,7 @@ int main(int argc, char* argv[]) {
 
     std::cout << "==========================================================" << std::endl;
     std::cout << "  Tactical Shooter Dedicated Server (128 Hz Monotonic)    " << std::endl;
+    std::cout << "  Version: " << core::version::GetFullString() << std::endl;
     std::cout << "==========================================================" << std::endl;
 
     // 1. Initialize GameNetworkingSockets

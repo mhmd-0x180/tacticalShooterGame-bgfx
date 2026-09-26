@@ -20,9 +20,9 @@ div {
     right: 16px;
     width: 320px;
     height: auto;
-    background-color: #0a0e14e6;
+    background-color: #0d0d0de6;
     border-width: 1px;
-    border-color: #00e5ff66;
+    border-color: #262626;
     border-radius: 4px;
     padding: 10px 14px;
 }
@@ -30,11 +30,11 @@ div {
 .hud-header {
     font-size: 10px;
     font-weight: bold;
-    color: #00e5ff;
+    color: #ffffff;
     letter-spacing: 2px;
     margin-bottom: 8px;
     border-bottom-width: 1px;
-    border-bottom-color: #00e5ff40;
+    border-bottom-color: #262626;
     padding-bottom: 4px;
 }
 
@@ -45,7 +45,7 @@ div {
 }
 
 .hud-label {
-    color: #8fa3b8;
+    color: #737373;
     margin-right: 6px;
     font-weight: normal;
 }
@@ -56,28 +56,28 @@ div {
 }
 
 .fps-value {
-    color: #00ff88;
+    color: #ffffff;
 }
 
 .limit-value {
-    color: #38bdf8;
+    color: #a3a3a3;
 }
 
 .ping-value {
-    color: #00e5ff;
+    color: #e5e5e5;
 }
 
 .hud-sub {
-    color: #64748b;
+    color: #737373;
     font-size: 11px;
     margin-left: 6px;
 }
 
 .hud-sub-val {
-    color: #cbd5e1;
+    color: #cccccc;
 }
 
 .hud-sep {
-    color: #334155;
+    color: #404040;
     margin: 0 6px;
 }

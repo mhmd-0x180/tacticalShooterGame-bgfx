@@ -1,6 +1,6 @@
 /*
  * hud.rcss
- * High-contrast tactical HUD styling for Tactical Shooter Game.
+ * Monochrome high-contrast tactical HUD styling for Tactical Shooter Game.
  * Hardware-accelerated, transparent background, crisp geometry.
  */
 
@@ -48,7 +48,7 @@ div {
 
 .ch-bar {
     position: absolute;
-    background-color: #00ffcc;
+    background-color: #ffffff;
     border-width: 1px;
     border-color: #000000bb;
 }
@@ -87,7 +87,7 @@ div {
     top: 11px;
     width: 2px;
     height: 2px;
-    background-color: #00ffcc;
+    background-color: #ffffff;
 }
 
 /* ── Hit Marker (Centered X-Shape) ─────────────────────────── */
@@ -120,9 +120,9 @@ div {
     transform: rotate(-45deg);
 }
 
-/* Kill marker: intense red with heavier lines */
+/* Kill marker: intense white with heavier lines */
 #hit-marker.kill .hm-line {
-    background-color: #ef4444;
+    background-color: #ffffff;
     height: 3px;
 }
 
@@ -130,7 +130,7 @@ div {
 .panel-label {
     font-size: 11px;
     font-weight: bold;
-    color: #8e8e8e;
+    color: #737373;
     letter-spacing: 2px;
     margin-bottom: 2px;
 }
@@ -140,9 +140,9 @@ div {
     position: absolute;
     bottom: 32px;
     left: 44px;
-    background-color: #000000b0;
+    background-color: #000000cc;
     border-left-width: 3px;
-    border-left-color: #22c55e;
+    border-left-color: #ffffff;
     border-bottom-width: 1px;
     border-bottom-color: #262626;
     border-top-width: 1px;
@@ -162,11 +162,11 @@ div {
 }
 
 #health-value.low {
-    color: #f87171;
+    color: #a3a3a3;
 }
 
 #health-value.dead {
-    color: #ef4444;
+    color: #737373;
     font-size: 26px;
     letter-spacing: 3px;
 }
@@ -176,9 +176,9 @@ div {
     position: absolute;
     bottom: 32px;
     right: 44px;
-    background-color: #000000b0;
+    background-color: #000000cc;
     border-right-width: 3px;
-    border-right-color: #38bdf8;
+    border-right-color: #ffffff;
     border-bottom-width: 1px;
     border-bottom-color: #262626;
     border-top-width: 1px;
@@ -199,7 +199,7 @@ div {
 }
 
 #ammo-display.reloading {
-    color: #facc15;
+    color: #a3a3a3;
     font-size: 22px;
     letter-spacing: 2px;
 }
