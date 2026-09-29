@@ -30,6 +30,12 @@ if(WIN32)
     set(CMAKE_PREFIX_PATH "${CMAKE_PREFIX_PATH}" CACHE STRING "" FORCE)
 endif()
 
+if(MINGW)
+    # Prefer static libraries (.a) over shared (.dll.a) when finding packages in MSYS2
+    set(CMAKE_FIND_LIBRARY_SUFFIXES ".a" ${CMAKE_FIND_LIBRARY_SUFFIXES})
+    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -fuse-ld=lld -static -static-libgcc -static-libstdc++ -Wl,-Bstatic,--whole-archive -lwinpthread -Wl,--no-whole-archive")
+endif()
+
 # -----------------------------------------------------------------------------
 # Ninja & Parallel Build Acceleration
 # -----------------------------------------------------------------------------
@@ -193,10 +199,15 @@ find_package(Threads REQUIRED)
 # -----------------------------------------------------------------------------
 # Submodules in extern/ (Third-party)
 # -----------------------------------------------------------------------------
+# Force static linking for external packages & submodules
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(Protobuf_USE_STATIC_LIBS ON CACHE BOOL "" FORCE)
+set(protobuf_MODULE_COMPATIBLE ON CACHE BOOL "" FORCE)
+
 # 1. SDL3 Configuration
 set(SDL_TESTS OFF CACHE BOOL "" FORCE)
-set(SDL_SHARED ON CACHE BOOL "" FORCE)
-set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+set(SDL_STATIC ON CACHE BOOL "" FORCE)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/extern/SDL3/CMakeLists.txt")
     add_subdirectory(extern/SDL3 EXCLUDE_FROM_ALL)
 elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/extern/SDL/CMakeLists.txt")
@@ -236,6 +247,8 @@ else()
     set(USE_CRYPTO25519 "OpenSSL" CACHE STRING "Crypto library for Ed25519/Curve25519" FORCE)
 endif()
 
+set(BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
+set(BUILD_STATIC_LIB ON CACHE BOOL "" FORCE)
 set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(BUILD_TOOLS OFF CACHE BOOL "" FORCE)
@@ -346,9 +359,14 @@ target_link_libraries(server
         simulation
         project_warnings_and_optimizations
         SDL3::SDL3
-        GameNetworkingSockets
         Threads::Threads
 )
+
+if(TARGET GameNetworkingSockets_s)
+    target_link_libraries(server PRIVATE GameNetworkingSockets_s)
+else()
+    target_link_libraries(server PRIVATE GameNetworkingSockets)
+endif()
 
 if(WIN32)
     target_link_libraries(server PRIVATE ws2_32)
@@ -404,9 +422,14 @@ target_link_libraries(client
         bx
         bimg
         SDL3::SDL3
-        GameNetworkingSockets
         Threads::Threads
 )
+
+if(TARGET GameNetworkingSockets_s)
+    target_link_libraries(client PRIVATE GameNetworkingSockets_s)
+else()
+    target_link_libraries(client PRIVATE GameNetworkingSockets)
+endif()
 
 if(TARGET rmlui_core)
     target_link_libraries(client PRIVATE rmlui_core)
@@ -416,7 +439,12 @@ endif()
 target_compile_definitions(client PRIVATE RMLUI_STATIC_LIB)
 
 if(WIN32)
-    target_link_libraries(client PRIVATE ws2_32 d3d11 dxgi)
+    # Windows system libraries and transitive static dependencies for FreeType and HarfBuzz
+    # Note: dwrite must come after harfbuzz because the linker resolves symbols from left to right.
+    target_link_libraries(client PRIVATE
+        ws2_32 d3d11 dxgi
+        harfbuzz graphite2 dwrite png z brotlidec brotlicommon bz2 dwrite
+    )
 endif()
 
 # -----------------------------------------------------------------------------

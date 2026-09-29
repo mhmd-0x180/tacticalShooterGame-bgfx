@@ -14,8 +14,8 @@ inline constexpr uint32_t kPatch = 0;
 inline constexpr uint32_t kProtocolVersion = (0 << 16) | (1 << 8) | 0;
 
 inline constexpr std::string_view kSemVer        = "0.1.0";
-inline constexpr std::string_view kCommitHash    = "e2dab6ee9f1e05592295af49eabf5ea62a6bbeb4";
-inline constexpr std::string_view kCommitShort   = "e2dab6ee";
+inline constexpr std::string_view kCommitHash    = "f723b951fffc50fcd51663776894d0f5797214db";
+inline constexpr std::string_view kCommitShort   = "f723b951";
 inline constexpr std::string_view kBranch        = "main";
 inline constexpr std::string_view kTag           = "";
 inline constexpr bool             kIsDirty       = true;
@@ -23,10 +23,10 @@ inline constexpr bool             kIsDirty       = true;
 inline constexpr std::string_view kBuildConfig   = "Release";
 inline constexpr std::string_view kPlatform      = "Windows";
 inline constexpr std::string_view kArchitecture  = "x64";
-inline constexpr std::string_view kCompiler      = "GNU 16.1.0";
+inline constexpr std::string_view kCompiler      = "GNU 16.2.0";
 inline constexpr std::string_view kCopyrightYear = "";
 
-inline constexpr std::string_view kShortString   = "v0.1.0-e2dab6ee-dirty";
-inline constexpr std::string_view kFullString    = "v0.1.0-e2dab6ee-dirty (Release, x64)";
+inline constexpr std::string_view kShortString   = "v0.1.0-f723b951-dirty";
+inline constexpr std::string_view kFullString    = "v0.1.0-f723b951-dirty (Release, x64)";
 
 } // namespace core::version
