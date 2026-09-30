@@ -20,7 +20,7 @@
             </div>
             <div class="row-control">
                 <input type="range" min="0.0" max="1.0" step="0.01" data-value="audio.masterVolume" data-event-change="sync_audio" />
-                <span class="control-val">{{ audio.masterPercent }}%</span>
+                <span class="control-val">{{ (audio.masterVolume * 100) | to_int }}%</span>
             </div>
         </div>
     </div>
@@ -36,7 +36,7 @@
             </div>
             <div class="row-control">
                 <input type="range" min="0.0" max="1.0" step="0.01" data-value="audio.sfxVolume" data-event-change="sync_audio" />
-                <span class="control-val">{{ audio.sfxPercent }}%</span>
+                <span class="control-val">{{ (audio.sfxVolume * 100) | to_int }}%</span>
             </div>
         </div>
 
@@ -47,7 +47,7 @@
             </div>
             <div class="row-control">
                 <input type="range" min="0.0" max="1.0" step="0.01" data-value="audio.weaponVolume" data-event-change="sync_audio" />
-                <span class="control-val">{{ audio.weaponPercent }}%</span>
+                <span class="control-val">{{ (audio.weaponVolume * 100) | to_int }}%</span>
             </div>
         </div>
 
@@ -58,7 +58,7 @@
             </div>
             <div class="row-control">
                 <input type="range" min="0.0" max="1.0" step="0.01" data-value="audio.footstepVolume" data-event-change="sync_audio" />
-                <span class="control-val">{{ audio.footstepPercent }}%</span>
+                <span class="control-val">{{ (audio.footstepVolume * 100) | to_int }}%</span>
             </div>
         </div>
 
@@ -69,7 +69,7 @@
             </div>
             <div class="row-control">
                 <input type="range" min="0.0" max="1.0" step="0.01" data-value="audio.uiVolume" data-event-change="sync_audio" />
-                <span class="control-val">{{ audio.uiPercent }}%</span>
+                <span class="control-val">{{ (audio.uiVolume * 100) | to_int }}%</span>
             </div>
         </div>
 
@@ -80,7 +80,7 @@
             </div>
             <div class="row-control">
                 <input type="range" min="0.0" max="1.0" step="0.01" data-value="audio.ambientVolume" data-event-change="sync_audio" />
-                <span class="control-val">{{ audio.ambientPercent }}%</span>
+                <span class="control-val">{{ (audio.ambientVolume * 100) | to_int }}%</span>
             </div>
         </div>
     </div>

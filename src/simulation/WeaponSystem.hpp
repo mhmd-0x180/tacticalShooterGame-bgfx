@@ -29,7 +29,8 @@ namespace WeaponId {
 enum class HitZone : uint8_t {
     Head = 0,
     Body = 1,
-    Legs = 2
+    Arms = 2,
+    Legs = 3
 };
 
 // -----------------------------------------------------------------------------
@@ -50,6 +51,7 @@ struct DamageBracket {
     float maxRange{FLT_MAX}; // Maximum distance (meters) this bracket applies to
     float headDamage{0.0f};
     float bodyDamage{0.0f};
+    float armDamage{0.0f};
     float legDamage{0.0f};
 };
 
@@ -197,6 +199,7 @@ inline constexpr uint32_t MARKSMAN_RECOIL_COUNT = AK12_RECOIL_COUNT;
         .maxRange   = FLT_MAX,
         .headDamage = 160.0f, // 1-shot headshot kill
         .bodyDamage = 40.0f,  // 4-shot body kill
+        .armDamage  = 32.0f,  // 0.8x body damage
         .legDamage  = 34.0f
     };
     def.numDamageBrackets = 1;
@@ -235,18 +238,21 @@ inline constexpr uint32_t MARKSMAN_RECOIL_COUNT = AK12_RECOIL_COUNT;
         .maxRange   = 15.0f,
         .headDamage = 156.0f,
         .bodyDamage = 39.0f,
+        .armDamage  = 31.2f,
         .legDamage  = 33.0f
     };
     def.damageBrackets[1] = DamageBracket{
         .maxRange   = 30.0f,
         .headDamage = 140.0f,
         .bodyDamage = 35.0f,
+        .armDamage  = 28.0f,
         .legDamage  = 29.75f
     };
     def.damageBrackets[2] = DamageBracket{
         .maxRange   = FLT_MAX,
         .headDamage = 124.0f,
         .bodyDamage = 31.0f,
+        .armDamage  = 24.8f,
         .legDamage  = 26.35f
     };
     def.numDamageBrackets = 3;
@@ -285,12 +291,14 @@ inline constexpr uint32_t MARKSMAN_RECOIL_COUNT = AK12_RECOIL_COUNT;
         .maxRange   = 30.0f,
         .headDamage = 145.0f,
         .bodyDamage = 50.0f,
+        .armDamage  = 40.0f,
         .legDamage  = 42.0f
     };
     def.damageBrackets[1] = DamageBracket{
         .maxRange   = FLT_MAX,
         .headDamage = 120.0f,
         .bodyDamage = 40.0f,
+        .armDamage  = 32.0f,
         .legDamage  = 34.0f
     };
     def.numDamageBrackets = 2;
@@ -329,6 +337,7 @@ inline constexpr uint32_t MARKSMAN_RECOIL_COUNT = AK12_RECOIL_COUNT;
         .maxRange   = FLT_MAX,
         .headDamage = 160.0f, // 1-shot headshot kill
         .bodyDamage = 55.0f,  // 2-shot body kill
+        .armDamage  = 44.0f,  // 0.8x body damage
         .legDamage  = 46.0f
     };
     def.numDamageBrackets = 1;

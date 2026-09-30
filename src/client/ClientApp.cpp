@@ -342,18 +342,33 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
     std::string charPath = resolveAssetPath("character.glb");
     if (charPath.empty()) charPath = resolveAssetPath("characters/character.glb");
     if (!charPath.empty()) {
-        core::LoadedModel charModel;
-        if (core::LoadGlb(charPath, charModel)) {
-            m_characterModelHandle = m_bgfxRenderer.UploadModel(charModel);
-            const float rawHeight = charModel.boundsMax[2] - charModel.boundsMin[2];
-            // If the model is exported in centimeters (e.g. ~180 units) or generic units, auto-fit to 1.80m
-            if (rawHeight > 0.01f) {
-                m_characterScale = simulation::KinematicConfig::STAND_HEIGHT / rawHeight;
+        core::CharacterRenderModel renderModel;
+        if (core::LoadCharacterRenderModel(charPath, renderModel)) {
+            m_characterModelHandle = m_bgfxRenderer.UploadModel(renderModel.bodyModel);
+            if (renderModel.hasSeparateHead) {
+                m_characterHeadModelHandle = m_bgfxRenderer.UploadModel(renderModel.headModel);
+                m_hasSeparateHeadModel = true;
             } else {
-                m_characterScale = 1.0f;
+                m_hasSeparateHeadModel = false;
             }
-            LOG_INFO(core::LogCategory::Resource, "ClientApp: Loaded character model '{}' (raw height: {:.2f}m, scale: {:.4f})",
-                     charPath, rawHeight, m_characterScale);
+            m_characterScale = 1.0f;
+            LOG_INFO(core::LogCategory::Resource, "ClientApp: Loaded character render model '{}' (hasSeparateHead: {})",
+                     charPath, m_hasSeparateHeadModel);
+        } else {
+            core::LoadedModel charModel;
+            if (core::LoadGlb(charPath, charModel)) {
+                m_characterModelHandle = m_bgfxRenderer.UploadModel(charModel);
+                m_hasSeparateHeadModel = false;
+                m_characterScale = 1.0f;
+                LOG_INFO(core::LogCategory::Resource, "ClientApp: Loaded fallback character model '{}'", charPath);
+            }
+        }
+
+        m_characterMeshSet = std::make_shared<core::CharacterMeshSet>();
+        if (core::LoadCharacterMeshes(charPath, *m_characterMeshSet)) {
+            m_weaponFeedback.SetCharacterMesh(m_characterMeshSet);
+            LOG_INFO(core::LogCategory::Resource, "ClientApp: Loaded character triangle mesh ({} parts for per-triangle collision)",
+                     m_characterMeshSet->parts.size());
         }
     }
 
@@ -903,9 +918,10 @@ void ClientApp::Render(float renderAlpha, float dt) noexcept {
         // 6. Draw Remote Player / Bot Characters
         const auto& remoteEntities = m_networkClient.GetRemoteEntityManager();
         remoteEntities.ForEachActiveEntity([&](uint32_t /*entityId*/, const client::RemoteEntityInterpolatedState& state) {
-            const float charYawRad = (state.viewAngles.y + 90.0f) * DEG2RAD;
-            const float cosY = std::cos(charYawRad);
-            const float sinY = std::sin(charYawRad);
+            // When yaw = 90 (facing +Y), model (which natively faces +Y) needs 0 deg rotation:
+            const float rotRad = (state.viewAngles.y - 90.0f) * DEG2RAD;
+            const float cosR = std::cos(rotRad);
+            const float sinR = std::sin(rotRad);
             const float halfHeight = (state.flags & simulation::PlayerFlags::DUCKING)
                 ? simulation::KinematicConfig::CROUCH_HALF_H
                 : simulation::KinematicConfig::STAND_HALF_H;
@@ -913,110 +929,130 @@ void ClientApp::Render(float renderAlpha, float dt) noexcept {
             const float s = m_characterScale;
 
             const float charWorld[16] = {
-                cosY * s,  sinY * s, 0.0f, 0.0f,
-                -sinY * s, cosY * s, 0.0f, 0.0f,
+                cosR * s, sinR * s, 0.0f, 0.0f,
+                -sinR * s, cosR * s, 0.0f, 0.0f,
                 0.0f,      0.0f,     s,    0.0f,
                 state.position.x, state.position.y, feetZ, 1.0f
             };
             m_bgfxRenderer.DrawModel(m_characterModelHandle, charWorld);
 
-            // Render 5-Bone Hitboxes for Remote Player / Bot when cl_drawhitboxes is enabled
-            if (core::cl_drawhitboxes.GetBool()) {
-                simulation::PlayerStateHot remoteHot{};
-                remoteHot.position = state.position;
-                remoteHot.viewAngles = state.viewAngles;
-                remoteHot.flags = state.flags;
+            if (m_hasSeparateHeadModel && m_characterHeadModelHandle != 0) {
+                const float remotePitchRad = state.viewAngles.x * DEG2RAD;
+                const float cosP = std::cos(remotePitchRad);
+                const float sinP = std::sin(remotePitchRad);
 
-                const simulation::HitboxSet hitboxes = simulation::BuildHitboxes(remoteHot);
+                // Head transform:
+                // Rotation = Rz(rotRad) * Rx(remotePitchRad)
+                // Translation = Pos + Rz(rotRad) * [0, 0, 1.50] - Rz(rotRad) * Rx(pitch) * [0, 0, 1.50]
+                // Which simplifies around neck pivot (0, 0, 1.50m):
+                const float h00 = cosR * s;
+                const float h01 = sinR * s;
+                const float h02 = 0.0f;
 
-                // Helper lambda to draw an OBB wireframe using PushLine
-                auto drawOBB = [&](const simulation::OBB& obb, uint32_t color) {
-                    const simulation::Vec3 ax = obb.axes[0] * obb.extents.x;
-                    const simulation::Vec3 ay = obb.axes[1] * obb.extents.y;
-                    const simulation::Vec3 az = obb.axes[2] * obb.extents.z;
+                const float h10 = -sinR * cosP * s;
+                const float h11 = cosR * cosP * s;
+                const float h12 = sinP * s;
 
-                    // 8 corners of the OBB
-                    const renderer::Vec3 c0{obb.center.x - ax.x - ay.x - az.x, obb.center.y - ax.y - ay.y - az.y, obb.center.z - ax.z - ay.z - az.z};
-                    const renderer::Vec3 c1{obb.center.x + ax.x - ay.x - az.x, obb.center.y + ax.y - ay.y - az.y, obb.center.z + ax.z - ay.z - az.z};
-                    const renderer::Vec3 c2{obb.center.x + ax.x + ay.x - az.x, obb.center.y + ax.y + ay.y - az.y, obb.center.z + ax.z + ay.z - az.z};
-                    const renderer::Vec3 c3{obb.center.x - ax.x + ay.x - az.x, obb.center.y - ax.y + ay.y - az.y, obb.center.z - ax.z + ay.z - az.z};
-                    const renderer::Vec3 c4{obb.center.x - ax.x - ay.x + az.x, obb.center.y - ax.y - ay.y + az.y, obb.center.z - ax.z - ay.z + az.z};
-                    const renderer::Vec3 c5{obb.center.x + ax.x - ay.x + az.x, obb.center.y + ax.y - ay.y + az.y, obb.center.z + ax.z - ay.z + az.z};
-                    const renderer::Vec3 c6{obb.center.x + ax.x + ay.x + az.x, obb.center.y + ax.y + ay.y + az.y, obb.center.z + ax.z + ay.z + az.z};
-                    const renderer::Vec3 c7{obb.center.x - ax.x + ay.x + az.x, obb.center.y - ax.y + ay.y + az.y, obb.center.z - ax.z + ay.z + az.z};
+                const float h20 = sinR * sinP * s;
+                const float h21 = -cosR * sinP * s;
+                const float h22 = cosP * s;
 
-                    // Bottom 4 edges
-                    m_bgfxRenderer.PushLine(c0, c1, color);
-                    m_bgfxRenderer.PushLine(c1, c2, color);
-                    m_bgfxRenderer.PushLine(c2, c3, color);
-                    m_bgfxRenderer.PushLine(c3, c0, color);
+                // Pivot neck offset: local (0, 0, 1.50m)
+                // Head Origin world pos: state.position + Rz * [0, 0, 1.50 + feetZ] - R_head * [0, 0, 1.50]
+                const float h30 = state.position.x - h20 * 1.50f;
+                const float h31 = state.position.y - h21 * 1.50f;
+                const float h32 = (feetZ + 1.50f) - h22 * 1.50f;
 
-                    // Top 4 edges
-                    m_bgfxRenderer.PushLine(c4, c5, color);
-                    m_bgfxRenderer.PushLine(c5, c6, color);
-                    m_bgfxRenderer.PushLine(c6, c7, color);
-                    m_bgfxRenderer.PushLine(c7, c4, color);
-
-                    // 4 Pillars
-                    m_bgfxRenderer.PushLine(c0, c4, color);
-                    m_bgfxRenderer.PushLine(c1, c5, color);
-                    m_bgfxRenderer.PushLine(c2, c6, color);
-                    m_bgfxRenderer.PushLine(c3, c7, color);
+                const float headWorld[16] = {
+                    h00,  h01,  h02,  0.0f,
+                    h10,  h11,  h12,  0.0f,
+                    h20,  h21,  h22,  0.0f,
+                    h30,  h31,  h32,  1.0f
                 };
+                m_bgfxRenderer.DrawModel(m_characterHeadModelHandle, headWorld);
+            }
 
-                // Draw Head (Yellow), Chest (Cyan), Pelvis (Green), Arms (Magenta), Legs (Orange)
-                drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Head)],   0xff00ffff); // Yellow
-                drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Chest)],  0xffffff00); // Cyan
-                drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Pelvis)], 0xff00ff00); // Green
-                drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Arms)],   0xffff00ff); // Magenta
-                drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Legs)],   0xff0080ff); // Orange
+            // Render True Character Mesh Triangles for Remote Player / Bot when cl_drawhitboxes is enabled
+            if (core::cl_drawhitboxes.GetBool()) {
+                if (m_characterMeshSet && m_characterMeshSet->loaded && !m_characterMeshSet->parts.empty()) {
+                    auto getBoneColor = [](uint8_t boneId) -> uint32_t {
+                        switch (static_cast<simulation::HitboxBone>(boneId)) {
+                            case simulation::HitboxBone::Head:  return 0xff00ffff; // Yellow
+                            case simulation::HitboxBone::Body:  return 0xffffff00; // Cyan
+                            case simulation::HitboxBone::Hands: return 0xff00ff00; // Green
+                            case simulation::HitboxBone::Arms:  return 0xffff00ff; // Magenta
+                            case simulation::HitboxBone::Legs:  return 0xff0080ff; // Orange
+                            default:                            return 0xffffffff;
+                        }
+                    };
+
+                    auto transformModelPoint = [&](float mx, float my, float mz, uint8_t bone) -> renderer::Vec3 {
+                        if (bone == static_cast<uint8_t>(simulation::HitboxBone::Head)) {
+                            const float remotePitchRad = state.viewAngles.x * DEG2RAD;
+                            const float cosP = std::cos(remotePitchRad);
+                            const float sinP = std::sin(remotePitchRad);
+
+                            float lx = mx;
+                            float ly = my;
+                            float lz = mz - 1.50f;
+
+                            float p_ly = ly * cosP - lz * sinP;
+                            float p_lz = ly * sinP + lz * cosP;
+
+                            float wx = cosR * lx - sinR * p_ly + state.position.x;
+                            float wy = sinR * lx + cosR * p_ly + state.position.y;
+                            float wz = p_lz + 1.50f + feetZ;
+                            return {wx, wy, wz};
+                        }
+                        float wx = cosR * mx - sinR * my + state.position.x;
+                        float wy = sinR * mx + cosR * my + state.position.y;
+                        float wz = mz + feetZ;
+                        return {wx, wy, wz};
+                    };
+
+                    for (const auto& part : m_characterMeshSet->parts) {
+                        // Skip non-collidable parts (e.g. gun)
+                        if (part.boneId == 255) {
+                            continue;
+                        }
+
+                        const uint32_t color = getBoneColor(part.boneId);
+                        const size_t numVerts = part.vertices.size() / 3;
+
+                        // Transform all vertices for this submesh once
+                        std::vector<renderer::Vec3> transformedVerts(numVerts);
+                        for (size_t v = 0; v < numVerts; ++v) {
+                            transformedVerts[v] = transformModelPoint(
+                                part.vertices[v * 3 + 0],
+                                part.vertices[v * 3 + 1],
+                                part.vertices[v * 3 + 2],
+                                part.boneId
+                            );
+                        }
+
+                        // Push unique non-duplicate wireframe lines
+                        if (!part.wireframeEdges.empty()) {
+                            const size_t numEdges = part.wireframeEdges.size() / 2;
+                            for (size_t e = 0; e < numEdges; ++e) {
+                                const uint32_t i0 = part.wireframeEdges[e * 2 + 0];
+                                const uint32_t i1 = part.wireframeEdges[e * 2 + 1];
+                                m_bgfxRenderer.PushLine(transformedVerts[i0], transformedVerts[i1], color);
+                            }
+                        } else {
+                            const size_t numTris = part.indices.size() / 3;
+                            for (size_t t = 0; t < numTris; ++t) {
+                                const uint32_t i0 = part.indices[t * 3 + 0];
+                                const uint32_t i1 = part.indices[t * 3 + 1];
+                                const uint32_t i2 = part.indices[t * 3 + 2];
+                                m_bgfxRenderer.PushLine(transformedVerts[i0], transformedVerts[i1], color);
+                                m_bgfxRenderer.PushLine(transformedVerts[i1], transformedVerts[i2], color);
+                                m_bgfxRenderer.PushLine(transformedVerts[i2], transformedVerts[i0], color);
+                            }
+                        }
+                    }
+                }
             }
         });
-
-        // 6a. Render Local Player Hitboxes when cl_drawhitboxes is enabled
-        if (core::cl_drawhitboxes.GetBool()) {
-            simulation::PlayerStateHot localHot = m_currentState;
-            localHot.position = renderPos;
-            localHot.viewAngles = simulation::Vec2{m_cameraPitch, m_cameraYaw};
-
-            const simulation::HitboxSet hitboxes = simulation::BuildHitboxes(localHot);
-
-            auto drawOBB = [&](const simulation::OBB& obb, uint32_t color) {
-                const simulation::Vec3 ax = obb.axes[0] * obb.extents.x;
-                const simulation::Vec3 ay = obb.axes[1] * obb.extents.y;
-                const simulation::Vec3 az = obb.axes[2] * obb.extents.z;
-
-                const renderer::Vec3 c0{obb.center.x - ax.x - ay.x - az.x, obb.center.y - ax.y - ay.y - az.y, obb.center.z - ax.z - ay.z - az.z};
-                const renderer::Vec3 c1{obb.center.x + ax.x - ay.x - az.x, obb.center.y + ax.y - ay.y - az.y, obb.center.z + ax.z - ay.z - az.z};
-                const renderer::Vec3 c2{obb.center.x + ax.x + ay.x - az.x, obb.center.y + ax.y + ay.y - az.y, obb.center.z + ax.z + ay.z - az.z};
-                const renderer::Vec3 c3{obb.center.x - ax.x + ay.x - az.x, obb.center.y - ax.y + ay.y - az.y, obb.center.z - ax.z + ay.z - az.z};
-                const renderer::Vec3 c4{obb.center.x - ax.x - ay.x + az.x, obb.center.y - ax.y - ay.y + az.y, obb.center.z - ax.z - ay.z + az.z};
-                const renderer::Vec3 c5{obb.center.x + ax.x - ay.x + az.x, obb.center.y + ax.y - ay.y + az.y, obb.center.z + ax.z - ay.z + az.z};
-                const renderer::Vec3 c6{obb.center.x + ax.x + ay.x + az.x, obb.center.y + ax.y + ay.y + az.y, obb.center.z + ax.z + ay.z + az.z};
-                const renderer::Vec3 c7{obb.center.x - ax.x + ay.x + az.x, obb.center.y - ax.y + ay.y - az.y, obb.center.z - ax.z + ay.z - az.z};
-
-                m_bgfxRenderer.PushLine(c0, c1, color);
-                m_bgfxRenderer.PushLine(c1, c2, color);
-                m_bgfxRenderer.PushLine(c2, c3, color);
-                m_bgfxRenderer.PushLine(c3, c0, color);
-
-                m_bgfxRenderer.PushLine(c4, c5, color);
-                m_bgfxRenderer.PushLine(c5, c6, color);
-                m_bgfxRenderer.PushLine(c6, c7, color);
-                m_bgfxRenderer.PushLine(c7, c4, color);
-
-                m_bgfxRenderer.PushLine(c0, c4, color);
-                m_bgfxRenderer.PushLine(c1, c5, color);
-                m_bgfxRenderer.PushLine(c2, c6, color);
-                m_bgfxRenderer.PushLine(c3, c7, color);
-            };
-
-            drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Head)],   0xff00ffff);
-            drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Chest)],  0xffffff00);
-            drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Pelvis)], 0xff00ff00);
-            drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Arms)],   0xffff00ff);
-            drawOBB(hitboxes.bones[static_cast<size_t>(simulation::HitboxBone::Legs)],   0xff0080ff);
-        }
 
         // 6b. Feature 1: Authoritative Server Ghost Visualization (cl_shownetghost 1)
         if (core::cl_shownetghost.GetBool() && m_networkClient.IsConnected()) {

@@ -145,6 +145,9 @@ public:
     void SyncAudioModelFromCVars() noexcept;
     void SyncAudioModelToCVars() noexcept;
 
+    /// Commits pending settings changes (CVars, AudioSystem, config.cfg save) on mouse release
+    void CommitPendingSettingsChanges() noexcept;
+
     /// Clean application quit requested via UI shell
     void RequestQuit() noexcept;
 
@@ -163,6 +166,8 @@ private:
     bool                                m_settingsOpen{false};
     bool                                m_buyOpen{false};
     bool                                m_quitRequested{false};
+    bool                                m_audioDirty{false};
+    bool                                m_debugDirty{false};
 
     BuyTabModel                         m_buyModel{};
     DebugTabModel                       m_debugModel{};

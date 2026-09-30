@@ -292,12 +292,30 @@ void AudioSystem::RegisterPreDecodedSound(
         return;
     }
 
+    const size_t totalSamples = frameCount * channels;
     auto& asset = m_soundAssets[idx];
     asset.channels   = channels;
     asset.sampleRate = sampleRate;
     asset.frameCount = frameCount;
-    asset.pcmData.assign(pcmData, pcmData + (frameCount * channels));
-    asset.isLoaded   = true;
+    asset.pcmData.resize(totalSamples);
+
+    // Find peak amplitude in raw sound file
+    float maxPeak = 0.0f;
+    for (size_t i = 0; i < totalSamples; ++i) {
+        maxPeak = std::max(maxPeak, std::abs(pcmData[i]));
+    }
+
+    // Normalize: target safe mastered peak of 0.65 (-3.7 dBFS) so hot/unmastered WAVs don't blow out ears
+    constexpr float TARGET_NORMALIZED_PEAK = 0.65f;
+    const float normScale = (maxPeak > 0.001f && maxPeak > TARGET_NORMALIZED_PEAK)
+        ? (TARGET_NORMALIZED_PEAK / maxPeak)
+        : 1.0f;
+
+    for (size_t i = 0; i < totalSamples; ++i) {
+        asset.pcmData[i] = pcmData[i] * normScale;
+    }
+
+    asset.isLoaded = true;
 }
 
 bool AudioSystem::LoadSoundFromFile(SoundId id, const std::string& filepath) noexcept {
@@ -430,7 +448,10 @@ void AudioSystem::SetListener(const float pos[3], const float forward[3], const 
 void AudioSystem::SetCategoryVolume(AudioCategory category, float volume) noexcept {
     const size_t idx = static_cast<size_t>(category);
     if (idx < m_categoryVolumes.size()) {
-        m_categoryVolumes[idx].store(std::clamp(volume, 0.0f, 1.0f), std::memory_order_relaxed);
+        const float clamped = std::clamp(volume, 0.0f, 1.0f);
+        // Human hearing is logarithmic; x^2.5 provides a natural perceptual loudness curve
+        const float perceptualGain = (clamped <= 0.0f) ? 0.0f : std::pow(clamped, 2.5f);
+        m_categoryVolumes[idx].store(perceptualGain, std::memory_order_relaxed);
     }
 }
 
@@ -477,11 +498,15 @@ uint32_t AudioSystem::AllocateVoiceSlot(float priority, float distanceSq, bool i
 // 3D Spatialization Calculation
 // -----------------------------------------------------------------------------
 void AudioSystem::UpdateSpatialization(ActiveVoice& voice, const ListenerState& listener) noexcept {
+    // 0.45f baseline headroom prevents excessive loudness during continuous firing & firefights
+    constexpr float HEADROOM_SCALE = 0.45f;
+
     if (!voice.spatialized || voice.isUI) {
         const float catVol = m_categoryVolumes[static_cast<size_t>(voice.category)].load(std::memory_order_relaxed);
         const float mastVol = m_categoryVolumes[static_cast<size_t>(AudioCategory::Master)].load(std::memory_order_relaxed);
-        voice.gainLeft  = voice.baseVolume * catVol * mastVol;
-        voice.gainRight = voice.baseVolume * catVol * mastVol;
+        const float totalGain = voice.baseVolume * catVol * mastVol * HEADROOM_SCALE;
+        voice.gainLeft  = totalGain;
+        voice.gainRight = totalGain;
         return;
     }
 
@@ -521,7 +546,7 @@ void AudioSystem::UpdateSpatialization(ActiveVoice& voice, const ListenerState& 
 
     const float catVol = m_categoryVolumes[static_cast<size_t>(voice.category)].load(std::memory_order_relaxed);
     const float mastVol = m_categoryVolumes[static_cast<size_t>(AudioCategory::Master)].load(std::memory_order_relaxed);
-    const float totalGain = voice.baseVolume * att * catVol * mastVol;
+    const float totalGain = voice.baseVolume * att * catVol * mastVol * HEADROOM_SCALE;
 
     voice.gainLeft  = totalGain * panL;
     voice.gainRight = totalGain * panR;
@@ -694,10 +719,13 @@ void AudioSystem::MixAudio(float* pOutput, uint32_t frameCount) noexcept {
         }
     }
 
-    // 4. Soft limiter / soft knee saturation (prevents harsh clipping during heavy firefights)
+    // 4. Studio-grade brickwall limiter with smooth soft-saturation
+    // Guarantees output never exceeds -3 dBFS (0.707 max amplitude) to eliminate ear-piercing peaks
+    constexpr float MAX_PEAK_CEILING = 0.707f; // -3 dBFS ceiling
     for (uint32_t i = 0; i < frameCount * DEFAULT_CHANNELS; ++i) {
         const float x = pOutput[i];
-        pOutput[i] = x / (1.0f + 0.5f * std::abs(x));
+        // Smooth hyperbolic tangent soft-limiter ensures zero harsh clipping and hard-caps peak loudness
+        pOutput[i] = std::tanh(x) * MAX_PEAK_CEILING;
     }
 }
 

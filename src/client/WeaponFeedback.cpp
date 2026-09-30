@@ -119,7 +119,7 @@ simulation::FireResult WeaponFeedback::PredictTick(
             }
         }
 
-        // 2. Raycast remote player / bot hitboxes
+        // 2. Raycast remote player / bot meshes / hitboxes
         bool hitPlayer = false;
         if (m_remoteEntityManager) {
             m_remoteEntityManager->ForEachActiveEntity([&](uint32_t /*entityId*/, const RemoteEntityInterpolatedState& state) {
@@ -129,15 +129,100 @@ simulation::FireResult WeaponFeedback::PredictTick(
                 remoteHot.flags = state.flags;
 
                 const simulation::HitboxSet hitboxes = simulation::BuildHitboxes(remoteHot);
-                for (size_t b = 0; b < static_cast<size_t>(simulation::HitboxBone::Count); ++b) {
-                    float dist = 0.0f;
-                    if (server::LagCompensator::IntersectRayOBB(fireResult.fireOrigin, fireResult.finalFireDirection, hitboxes.bones[b], dist)) {
-                        if (dist < closestDist) {
-                            closestDist  = dist;
-                            impactPoint  = fireResult.fireOrigin + fireResult.finalFireDirection * dist;
-                            impactNormal = (fireResult.finalFireDirection * -1.0f).Normalized();
-                            hitPlayer    = true;
-                            hitSurface   = true;
+                bool entityHit = false;
+
+                if (m_characterMesh && m_characterMesh->loaded && !m_characterMesh->parts.empty()) {
+                    constexpr float DEG2RAD_L = 3.14159265358979323846f / 180.0f;
+                    const float rotRad = (state.viewAngles.y - 90.0f) * DEG2RAD_L;
+                    const float cosR = std::cos(rotRad);
+                    const float sinR = std::sin(rotRad);
+                    const float halfHeight = (state.flags & simulation::PlayerFlags::DUCKING)
+                        ? simulation::KinematicConfig::CROUCH_HALF_H
+                        : simulation::KinematicConfig::STAND_HALF_H;
+                    const float feetZ = state.position.z - halfHeight;
+
+                    auto transformModelPoint = [&](float mx, float my, float mz, uint8_t bone) -> simulation::Vec3 {
+                        if (bone == static_cast<uint8_t>(simulation::HitboxBone::Head)) {
+                            const float remotePitchRad = state.viewAngles.x * DEG2RAD_L;
+                            const float cosP = std::cos(remotePitchRad);
+                            const float sinP = std::sin(remotePitchRad);
+
+                            float lx = mx;
+                            float ly = my;
+                            float lz = mz - 1.50f;
+
+                            float p_ly = ly * cosP - lz * sinP;
+                            float p_lz = ly * sinP + lz * cosP;
+
+                            float wx = cosR * lx - sinR * p_ly + state.position.x;
+                            float wy = sinR * lx + cosR * p_ly + state.position.y;
+                            float wz = p_lz + 1.50f + feetZ;
+                            return {wx, wy, wz};
+                        }
+                        float wx = cosR * mx - sinR * my + state.position.x;
+                        float wy = sinR * mx + cosR * my + state.position.y;
+                        float wz = mz + feetZ;
+                        return {wx, wy, wz};
+                    };
+
+                    // Broad-Phase Whole Player Bounding Box Check (Blender Dimensions: X=1.37m, Y=0.426m, Z=1.85m)
+                    {
+                        simulation::OBB playerOBB;
+                        playerOBB.center = simulation::Vec3{state.position.x, state.position.y, feetZ + 0.925f};
+                        playerOBB.extents = simulation::Vec3{0.685f, 0.213f, 0.925f} * 1.15f; // Half-dimensions + 15% margin
+                        playerOBB.axes[0] = simulation::Vec3{cosR, sinR, 0.0f};
+                        playerOBB.axes[1] = simulation::Vec3{-sinR, cosR, 0.0f};
+                        playerOBB.axes[2] = simulation::Vec3{0.0f, 0.0f, 1.0f};
+
+                        float broadDist = 0.0f;
+                        if (!server::LagCompensator::IntersectRayOBB(fireResult.fireOrigin, fireResult.finalFireDirection, playerOBB, broadDist)) {
+                            // Ray does not intersect this player's broad volume; continue to next entity
+                            return;
+                        }
+                    }
+
+                    for (const auto& part : m_characterMesh->parts) {
+                        // Skip non-collidable parts (e.g. gun prop mesh)
+                        if (part.boneId == 255) {
+                            continue;
+                        }
+
+                        const size_t numTris = part.indices.size() / 3;
+                        for (size_t t = 0; t < numTris; ++t) {
+                            const uint32_t i0 = part.indices[t * 3 + 0];
+                            const uint32_t i1 = part.indices[t * 3 + 1];
+                            const uint32_t i2 = part.indices[t * 3 + 2];
+
+                            const simulation::Vec3 v0 = transformModelPoint(part.vertices[i0 * 3 + 0], part.vertices[i0 * 3 + 1], part.vertices[i0 * 3 + 2], part.boneId);
+                            const simulation::Vec3 v1 = transformModelPoint(part.vertices[i1 * 3 + 0], part.vertices[i1 * 3 + 1], part.vertices[i1 * 3 + 2], part.boneId);
+                            const simulation::Vec3 v2 = transformModelPoint(part.vertices[i2 * 3 + 0], part.vertices[i2 * 3 + 1], part.vertices[i2 * 3 + 2], part.boneId);
+
+                            float triDist = 0.0f;
+                            if (server::LagCompensator::IntersectRayTriangle(fireResult.fireOrigin, fireResult.finalFireDirection, v0, v1, v2, triDist)) {
+                                if (triDist < closestDist) {
+                                    closestDist  = triDist;
+                                    impactPoint  = fireResult.fireOrigin + fireResult.finalFireDirection * triDist;
+                                    impactNormal = (fireResult.finalFireDirection * -1.0f).Normalized();
+                                    hitPlayer    = true;
+                                    hitSurface   = true;
+                                    entityHit    = true;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!entityHit && (!m_characterMesh || !m_characterMesh->loaded || m_characterMesh->parts.empty())) {
+                    for (size_t b = 0; b < static_cast<size_t>(simulation::HitboxBone::Count); ++b) {
+                        float dist = 0.0f;
+                        if (server::LagCompensator::IntersectRayOBB(fireResult.fireOrigin, fireResult.finalFireDirection, hitboxes.bones[b], dist)) {
+                            if (dist < closestDist) {
+                                closestDist  = dist;
+                                impactPoint  = fireResult.fireOrigin + fireResult.finalFireDirection * dist;
+                                impactNormal = (fireResult.finalFireDirection * -1.0f).Normalized();
+                                hitPlayer    = true;
+                                hitSurface   = true;
+                            }
                         }
                     }
                 }
@@ -186,7 +271,7 @@ simulation::FireResult WeaponFeedback::PredictTick(
 
         audio::AudioSystem::Get().PlaySound2D(
             soundToPlay,
-            1.0f,
+            0.50f,
             1.0f,
             audio::AudioCategory::Weapon
         );

@@ -179,6 +179,7 @@ float ResolveDamage(
             switch (zone) {
                 case HitZone::Head: return bracket.headDamage;
                 case HitZone::Body: return bracket.bodyDamage;
+                case HitZone::Arms: return bracket.armDamage;
                 case HitZone::Legs: return bracket.legDamage;
             }
         }
@@ -189,6 +190,7 @@ float ResolveDamage(
         switch (zone) {
             case HitZone::Head: return last.headDamage;
             case HitZone::Body: return last.bodyDamage;
+            case HitZone::Arms: return last.armDamage;
             case HitZone::Legs: return last.legDamage;
         }
     }

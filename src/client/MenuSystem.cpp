@@ -228,6 +228,13 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
     constructor.Bind("audio", &m_audioModel);
     constructor.Bind("current_tab", &m_currentTab);
 
+    // Register helper transform functions
+    constructor.RegisterTransformFunc("to_int", [](const Rml::VariantList& args) -> Rml::Variant {
+        if (args.empty()) return Rml::Variant(0);
+        const float val = args[0].Get<float>();
+        return Rml::Variant(static_cast<int>(std::round(val)));
+    });
+
     // AAA Game Build Version info binding
     m_buildVersionStr = std::string(core::version::GetShortString());
     m_buildFullStr = std::string(core::version::GetFullString());
@@ -400,6 +407,7 @@ void MenuSystem::ShowSettings() noexcept {
 void MenuSystem::HideSettings() noexcept {
     if (!m_settingsOpen) return;
 
+    CommitPendingSettingsChanges();
     m_settingsOpen = false;
 
     if (m_shellDoc) {
@@ -486,6 +494,7 @@ void MenuSystem::HideAll() noexcept {
 }
 
 void MenuSystem::SetTab(const std::string& tabName) noexcept {
+    CommitPendingSettingsChanges();
     m_currentTab = tabName;
 
     if (m_dataModelHandle) {
@@ -596,6 +605,9 @@ bool MenuSystem::ProcessEvent(const SDL_Event& event) noexcept {
             if (event.button.button == SDL_BUTTON_RIGHT) rmlBtn = 1;
             else if (event.button.button == SDL_BUTTON_MIDDLE) rmlBtn = 2;
             m_context->ProcessMouseButtonUp(rmlBtn, rmlMod);
+
+            // Commit pending changes to CVars and save config once on mouse release
+            CommitPendingSettingsChanges();
             return true;
         }
 
@@ -701,7 +713,7 @@ void MenuSystem::SyncAudioModelToCVars() noexcept {
     m_audioModel.uiPercent       = static_cast<int>(std::round(m_audioModel.uiVolume * 100.0f));
     m_audioModel.ambientPercent  = static_cast<int>(std::round(m_audioModel.ambientVolume * 100.0f));
 
-    // Update AudioSystem backend categories
+    // Live audio gain update for immediate auditory feedback without spamming CVars or disk writes
     audio::AudioSystem::Get().SetMasterVolume(m_audioModel.masterVolume);
     audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::SFX, m_audioModel.sfxVolume);
     audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::Weapon, m_audioModel.weaponVolume);
@@ -709,20 +721,151 @@ void MenuSystem::SyncAudioModelToCVars() noexcept {
     audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::UI, m_audioModel.uiVolume);
     audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::Ambient, m_audioModel.ambientVolume);
 
-    // Sync to CVars
-    if (auto* cvar = core::FindCVar("volume_master"))   cvar->SetFloat(m_audioModel.masterVolume);
-    if (auto* cvar = core::FindCVar("volume_sfx"))      cvar->SetFloat(m_audioModel.sfxVolume);
-    if (auto* cvar = core::FindCVar("volume_weapon"))   cvar->SetFloat(m_audioModel.weaponVolume);
-    if (auto* cvar = core::FindCVar("volume_footstep")) cvar->SetFloat(m_audioModel.footstepVolume);
-    if (auto* cvar = core::FindCVar("volume_ui"))       cvar->SetFloat(m_audioModel.uiVolume);
-    if (auto* cvar = core::FindCVar("volume_ambient"))  cvar->SetFloat(m_audioModel.ambientVolume);
+    m_audioDirty = true;
+}
 
-    if (m_dataModelHandle) {
-        m_dataModelHandle.DirtyVariable("audio");
+void MenuSystem::CommitPendingSettingsChanges() noexcept {
+    bool saved = false;
+
+    if (m_audioDirty) {
+        audio::AudioSystem::Get().SetMasterVolume(m_audioModel.masterVolume);
+        audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::SFX, m_audioModel.sfxVolume);
+        audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::Weapon, m_audioModel.weaponVolume);
+        audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::Footstep, m_audioModel.footstepVolume);
+        audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::UI, m_audioModel.uiVolume);
+        audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::Ambient, m_audioModel.ambientVolume);
+
+        if (auto* cvar = core::FindCVar("volume_master"))   cvar->SetFloat(m_audioModel.masterVolume);
+        if (auto* cvar = core::FindCVar("volume_sfx"))      cvar->SetFloat(m_audioModel.sfxVolume);
+        if (auto* cvar = core::FindCVar("volume_weapon"))   cvar->SetFloat(m_audioModel.weaponVolume);
+        if (auto* cvar = core::FindCVar("volume_footstep")) cvar->SetFloat(m_audioModel.footstepVolume);
+        if (auto* cvar = core::FindCVar("volume_ui"))       cvar->SetFloat(m_audioModel.uiVolume);
+        if (auto* cvar = core::FindCVar("volume_ambient"))  cvar->SetFloat(m_audioModel.ambientVolume);
+        m_audioDirty = false;
+        saved = true;
     }
 
-    // Auto-persist modified audio volume settings to config.cfg
-    core::SaveConfigFile("config.cfg");
+    if (m_debugDirty) {
+        // 1. Sync sv_cheats first so cheat-protected CVars can be updated smoothly
+        if (auto* cvar = core::FindCVar("sv_cheats")) {
+            if (cvar->GetBool() != m_debugModel.svCheats) {
+                if (!cvar->SetBool(m_debugModel.svCheats)) {
+                    cvar->SetBool(m_debugModel.svCheats, true);
+                }
+            }
+        }
+        if (auto* cvar = core::FindCVar("cl_drawhitboxes")) {
+            if (cvar->GetBool() != m_debugModel.drawHitboxes) {
+                if (!cvar->SetBool(m_debugModel.drawHitboxes)) {
+                    cvar->SetBool(m_debugModel.drawHitboxes, true);
+                }
+            }
+        }
+        if (auto* cvar = core::FindCVar("cl_showtelemetry")) {
+            if (cvar->GetBool() != m_debugModel.showTelemetry) {
+                if (!cvar->SetBool(m_debugModel.showTelemetry)) {
+                    cvar->SetBool(m_debugModel.showTelemetry, true);
+                }
+            }
+        }
+        if (auto* cvar = core::FindCVar("cl_shownetghost")) {
+            if (cvar->GetBool() != m_debugModel.showNetGhost) {
+                if (!cvar->SetBool(m_debugModel.showNetGhost)) {
+                    cvar->SetBool(m_debugModel.showNetGhost, true);
+                }
+            }
+        }
+        if (auto* cvar = core::FindCVar("cl_shownettimeline")) {
+            if (cvar->GetBool() != m_debugModel.showNetTimeline) {
+                if (!cvar->SetBool(m_debugModel.showNetTimeline)) {
+                    cvar->SetBool(m_debugModel.showNetTimeline, true);
+                }
+            }
+        }
+        if (auto* cvar = core::FindCVar("net_dumptick")) {
+            if (cvar->GetBool() != m_debugModel.dumpTick) {
+                if (!cvar->SetBool(m_debugModel.dumpTick)) {
+                    cvar->SetBool(m_debugModel.dumpTick, true);
+                }
+            }
+        }
+        if (auto* cvar = core::FindCVar("r_showCollision")) {
+            if (cvar->GetBool() != m_debugModel.showCollision) {
+                if (!cvar->SetBool(m_debugModel.showCollision)) {
+                    cvar->SetBool(m_debugModel.showCollision, true);
+                }
+            }
+        }
+        if (auto* cvar = core::FindCVar("r_drawbullettracer")) {
+            if (cvar->GetBool() != m_debugModel.drawBulletTracer) {
+                if (!cvar->SetBool(m_debugModel.drawBulletTracer)) {
+                    cvar->SetBool(m_debugModel.drawBulletTracer, true);
+                }
+            }
+        }
+        if (auto* cvar = core::FindCVar("r_drawbulletimpact")) {
+            if (cvar->GetBool() != m_debugModel.drawBulletImpact) {
+                if (!cvar->SetBool(m_debugModel.drawBulletImpact)) {
+                    cvar->SetBool(m_debugModel.drawBulletImpact, true);
+                }
+            }
+        }
+        if (auto* cvar = core::FindCVar("net_fakeping")) {
+            if (std::abs(cvar->GetFloat() - m_debugModel.fakePing) > 0.001f) {
+                if (!cvar->SetFloat(m_debugModel.fakePing)) {
+                    cvar->SetFloat(m_debugModel.fakePing, true);
+                }
+            }
+        }
+        if (auto* cvar = core::FindCVar("net_fakeloss")) {
+            if (std::abs(cvar->GetFloat() - m_debugModel.fakeLoss) > 0.001f) {
+                if (!cvar->SetFloat(m_debugModel.fakeLoss)) {
+                    cvar->SetFloat(m_debugModel.fakeLoss, true);
+                }
+            }
+        }
+        if (auto* cvar = core::FindCVar("viewmodel_offset_x")) {
+            if (std::abs(cvar->GetFloat() - m_debugModel.vmOffsetX) > 0.0001f) {
+                cvar->SetFloat(m_debugModel.vmOffsetX, true);
+            }
+        }
+        if (auto* cvar = core::FindCVar("viewmodel_offset_y")) {
+            if (std::abs(cvar->GetFloat() - m_debugModel.vmOffsetY) > 0.0001f) {
+                cvar->SetFloat(m_debugModel.vmOffsetY, true);
+            }
+        }
+        if (auto* cvar = core::FindCVar("viewmodel_offset_z")) {
+            if (std::abs(cvar->GetFloat() - m_debugModel.vmOffsetZ) > 0.0001f) {
+                cvar->SetFloat(m_debugModel.vmOffsetZ, true);
+            }
+        }
+        if (auto* cvar = core::FindCVar("viewmodel_pitch")) {
+            if (std::abs(cvar->GetFloat() - m_debugModel.vmPitch) > 0.01f) {
+                cvar->SetFloat(m_debugModel.vmPitch, true);
+            }
+        }
+        if (auto* cvar = core::FindCVar("viewmodel_yaw")) {
+            if (std::abs(cvar->GetFloat() - m_debugModel.vmYaw) > 0.01f) {
+                cvar->SetFloat(m_debugModel.vmYaw, true);
+            }
+        }
+        if (auto* cvar = core::FindCVar("viewmodel_roll")) {
+            if (std::abs(cvar->GetFloat() - m_debugModel.vmRoll) > 0.01f) {
+                cvar->SetFloat(m_debugModel.vmRoll, true);
+            }
+        }
+        if (auto* cvar = core::FindCVar("viewmodel_fov")) {
+            if (std::abs(cvar->GetFloat() - m_debugModel.vmFov) > 0.01f) {
+                cvar->SetFloat(m_debugModel.vmFov, true);
+            }
+        }
+        m_debugDirty = false;
+        saved = true;
+    }
+
+    if (saved) {
+        core::SaveConfigFile("config.cfg");
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -863,122 +1006,7 @@ void MenuSystem::SyncDebugModelFromCVars() noexcept {
 }
 
 void MenuSystem::SyncDebugModelToCVars() noexcept {
-    // 1. Sync sv_cheats first so cheat-protected CVars can be updated smoothly
-    if (auto* cvar = core::FindCVar("sv_cheats")) {
-        if (cvar->GetBool() != m_debugModel.svCheats) {
-            if (!cvar->SetBool(m_debugModel.svCheats)) {
-                cvar->SetBool(m_debugModel.svCheats, true);
-            }
-        }
-    }
-    if (auto* cvar = core::FindCVar("cl_drawhitboxes")) {
-        if (cvar->GetBool() != m_debugModel.drawHitboxes) {
-            if (!cvar->SetBool(m_debugModel.drawHitboxes)) {
-                cvar->SetBool(m_debugModel.drawHitboxes, true);
-            }
-        }
-    }
-    if (auto* cvar = core::FindCVar("cl_showtelemetry")) {
-        if (cvar->GetBool() != m_debugModel.showTelemetry) {
-            if (!cvar->SetBool(m_debugModel.showTelemetry)) {
-                cvar->SetBool(m_debugModel.showTelemetry, true);
-            }
-        }
-    }
-    if (auto* cvar = core::FindCVar("cl_shownetghost")) {
-        if (cvar->GetBool() != m_debugModel.showNetGhost) {
-            if (!cvar->SetBool(m_debugModel.showNetGhost)) {
-                cvar->SetBool(m_debugModel.showNetGhost, true);
-            }
-        }
-    }
-    if (auto* cvar = core::FindCVar("cl_shownettimeline")) {
-        if (cvar->GetBool() != m_debugModel.showNetTimeline) {
-            if (!cvar->SetBool(m_debugModel.showNetTimeline)) {
-                cvar->SetBool(m_debugModel.showNetTimeline, true);
-            }
-        }
-    }
-    if (auto* cvar = core::FindCVar("net_dumptick")) {
-        if (cvar->GetBool() != m_debugModel.dumpTick) {
-            if (!cvar->SetBool(m_debugModel.dumpTick)) {
-                cvar->SetBool(m_debugModel.dumpTick, true);
-            }
-        }
-    }
-    if (auto* cvar = core::FindCVar("r_showCollision")) {
-        if (cvar->GetBool() != m_debugModel.showCollision) {
-            if (!cvar->SetBool(m_debugModel.showCollision)) {
-                cvar->SetBool(m_debugModel.showCollision, true);
-            }
-        }
-    }
-    if (auto* cvar = core::FindCVar("r_drawbullettracer")) {
-        if (cvar->GetBool() != m_debugModel.drawBulletTracer) {
-            if (!cvar->SetBool(m_debugModel.drawBulletTracer)) {
-                cvar->SetBool(m_debugModel.drawBulletTracer, true);
-            }
-        }
-    }
-    if (auto* cvar = core::FindCVar("r_drawbulletimpact")) {
-        if (cvar->GetBool() != m_debugModel.drawBulletImpact) {
-            if (!cvar->SetBool(m_debugModel.drawBulletImpact)) {
-                cvar->SetBool(m_debugModel.drawBulletImpact, true);
-            }
-        }
-    }
-    if (auto* cvar = core::FindCVar("net_fakeping")) {
-        if (std::abs(cvar->GetFloat() - m_debugModel.fakePing) > 0.001f) {
-            if (!cvar->SetFloat(m_debugModel.fakePing)) {
-                cvar->SetFloat(m_debugModel.fakePing, true);
-            }
-        }
-    }
-    if (auto* cvar = core::FindCVar("net_fakeloss")) {
-        if (std::abs(cvar->GetFloat() - m_debugModel.fakeLoss) > 0.001f) {
-            if (!cvar->SetFloat(m_debugModel.fakeLoss)) {
-                cvar->SetFloat(m_debugModel.fakeLoss, true);
-            }
-        }
-    }
-    if (auto* cvar = core::FindCVar("viewmodel_offset_x")) {
-        if (std::abs(cvar->GetFloat() - m_debugModel.vmOffsetX) > 0.0001f) {
-            cvar->SetFloat(m_debugModel.vmOffsetX, true);
-        }
-    }
-    if (auto* cvar = core::FindCVar("viewmodel_offset_y")) {
-        if (std::abs(cvar->GetFloat() - m_debugModel.vmOffsetY) > 0.0001f) {
-            cvar->SetFloat(m_debugModel.vmOffsetY, true);
-        }
-    }
-    if (auto* cvar = core::FindCVar("viewmodel_offset_z")) {
-        if (std::abs(cvar->GetFloat() - m_debugModel.vmOffsetZ) > 0.0001f) {
-            cvar->SetFloat(m_debugModel.vmOffsetZ, true);
-        }
-    }
-    if (auto* cvar = core::FindCVar("viewmodel_pitch")) {
-        if (std::abs(cvar->GetFloat() - m_debugModel.vmPitch) > 0.01f) {
-            cvar->SetFloat(m_debugModel.vmPitch, true);
-        }
-    }
-    if (auto* cvar = core::FindCVar("viewmodel_yaw")) {
-        if (std::abs(cvar->GetFloat() - m_debugModel.vmYaw) > 0.01f) {
-            cvar->SetFloat(m_debugModel.vmYaw, true);
-        }
-    }
-    if (auto* cvar = core::FindCVar("viewmodel_roll")) {
-        if (std::abs(cvar->GetFloat() - m_debugModel.vmRoll) > 0.01f) {
-            cvar->SetFloat(m_debugModel.vmRoll, true);
-        }
-    }
-    if (auto* cvar = core::FindCVar("viewmodel_fov")) {
-        if (std::abs(cvar->GetFloat() - m_debugModel.vmFov) > 0.01f) {
-            cvar->SetFloat(m_debugModel.vmFov, true);
-        }
-    }
-
-    // Auto-persist modified debug / display settings to config.cfg
-    core::SaveConfigFile("config.cfg");
+    m_debugDirty = true;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

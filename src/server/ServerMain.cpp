@@ -91,7 +91,6 @@ struct BotSlot {
 };
 
 static std::array<BotSlot, MAX_BOTS> g_bots{};
-static float g_baseSpawnZ = 0.0f;
 static simulation::Vec3 g_mapSpawnPos{0.0f, 0.0f, 0.5f};
 static bool g_hasMapSpawn = false;
 
@@ -164,8 +163,6 @@ void InitializeArenaGeometry() {
                 g_mapSpawnPos.z = spawnHit.hitPoint.z + simulation::KinematicConfig::STAND_HALF_H + 0.05f;
             }
 
-            g_baseSpawnZ = g_mapSpawnPos.z;
-
             std::cout << "[Server] Loaded map '" << mapPath << "' into Jolt Physics ("
                       << (mapModel.colPositions.size() / 3) << " vertices, "
                       << (mapModel.colIndices.size() / 3) << " triangles)." << std::endl;
@@ -174,6 +171,17 @@ void InitializeArenaGeometry() {
         }
     } else {
         std::cerr << "[Server] Map file 'new_dust2.glb' not found in search paths!" << std::endl;
+    }
+
+    std::string charPath = resolveMap("character.glb");
+    if (charPath.empty()) charPath = resolveMap("characters/character.glb");
+    if (!charPath.empty()) {
+        auto charMeshSet = std::make_shared<core::CharacterMeshSet>();
+        if (core::LoadCharacterMeshes(charPath, *charMeshSet)) {
+            g_lagComp.SetCharacterMesh(charMeshSet);
+            std::cout << "[Server] Loaded character mesh '" << charPath << "' into LagCompensator ("
+                      << charMeshSet->parts.size() << " mesh parts for per-triangle collision)." << std::endl;
+        }
     }
 }
 

@@ -3,8 +3,10 @@
 #include <array>
 #include <cstdint>
 #include <type_traits>
+#include <memory>
 
 #include "core/RingBuffer.hpp"
+#include "core/GltfLoader.hpp"
 #include "simulation/SimulationTypes.hpp"
 
 namespace server {
@@ -28,7 +30,7 @@ struct PlayerSnapshot {
 
 struct HitResult {
     bool             hit{false};
-    HitboxBone       bone{HitboxBone::Chest};
+    HitboxBone       bone{HitboxBone::Body};
     float            hitDistance{0.0f};
     simulation::Vec3 hitPoint{0.0f, 0.0f, 0.0f};
     float            damageMultiplier{1.0f};
@@ -98,9 +100,60 @@ public:
                 if (f > extentsArr[i] || f < -extentsArr[i]) return false;
             }
         }
-
         outDistance = tMin;
         return true;
+    }
+
+    /// Pure Möller–Trumbore Ray-Triangle intersection algorithm.
+    [[nodiscard]] static inline bool IntersectRayTriangle(
+        const simulation::Vec3& rayOrigin,
+        const simulation::Vec3& rayDir,
+        const simulation::Vec3& v0,
+        const simulation::Vec3& v1,
+        const simulation::Vec3& v2,
+        float& outDistance
+    ) noexcept {
+        constexpr float EPSILON = 1e-7f;
+        const simulation::Vec3 edge1 = v1 - v0;
+        const simulation::Vec3 edge2 = v2 - v0;
+        const simulation::Vec3 h = rayDir.Cross(edge2);
+        const float a = edge1.Dot(h);
+
+        if (a > -EPSILON && a < EPSILON) {
+            return false; // Ray is parallel to triangle
+        }
+
+        const float f = 1.0f / a;
+        const simulation::Vec3 s = rayOrigin - v0;
+        const float u = f * s.Dot(h);
+
+        if (u < 0.0f || u > 1.0f) {
+            return false;
+        }
+
+        const simulation::Vec3 q = s.Cross(edge1);
+        const float v = f * rayDir.Dot(q);
+
+        if (v < 0.0f || (u + v) > 1.0f) {
+            return false;
+        }
+
+        const float t = f * edge2.Dot(q);
+        if (t > EPSILON) {
+            outDistance = t;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// Sets the authoritative character mesh geometry for exact per-triangle hitscan tests.
+    void SetCharacterMesh(const std::shared_ptr<const core::CharacterMeshSet>& meshSet) noexcept {
+        m_characterMesh = meshSet;
+    }
+
+    [[nodiscard]] const core::CharacterMeshSet* GetCharacterMesh() const noexcept {
+        return m_characterMesh.get();
     }
 
 private:
@@ -109,7 +162,8 @@ private:
         HitboxSet                                         currentHitboxes{};
     };
 
-    std::array<PlayerHistory, MAX_TRACKED_PLAYERS> m_playerHistories{};
+    std::array<PlayerHistory, MAX_TRACKED_PLAYERS>    m_playerHistories{};
+    std::shared_ptr<const core::CharacterMeshSet>     m_characterMesh{nullptr};
 
     /// Interpolates two OBBs by lerping center, extents, and slerping/normalizing basis axes.
     [[nodiscard]] static OBB InterpolateOBB(const OBB& a, const OBB& b, float alpha) noexcept;

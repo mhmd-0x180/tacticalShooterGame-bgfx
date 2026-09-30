@@ -3,9 +3,11 @@
 #include <array>
 #include <cstdint>
 #include <type_traits>
+#include <memory>
 
 #include "simulation/SimulationTypes.hpp"
 #include "simulation/WeaponSystem.hpp"
+#include "core/GltfLoader.hpp"
 #include "audio/AudioTypes.hpp"
 #include "core/ConsoleVariables.hpp"
 #include "core/Logger.hpp"
@@ -64,6 +66,10 @@ public:
 
     void SetRemoteEntityManager(const class RemoteEntityManager* rem) noexcept {
         m_remoteEntityManager = rem;
+    }
+
+    void SetCharacterMesh(const std::shared_ptr<const core::CharacterMeshSet>& meshSet) noexcept {
+        m_characterMesh = meshSet;
     }
 
     /// Spawns a 3D bullet tracer line
@@ -155,6 +161,7 @@ private:
     HudOverlay*                  m_hudOverlay{nullptr};
     const simulation::CollisionWorld* m_collisionWorld{nullptr};
     const class RemoteEntityManager* m_remoteEntityManager{nullptr};
+    std::shared_ptr<const core::CharacterMeshSet> m_characterMesh{nullptr};
 
     uint32_t                     m_correctionCount{0};
     audio::SoundId               m_customFireSound{audio::SoundId::None};

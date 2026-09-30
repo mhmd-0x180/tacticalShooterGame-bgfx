@@ -41,11 +41,40 @@ struct LoadedModel {
     float spawn[3]{0, 0, 0};
 };
 
+struct CharacterMeshPart {
+    std::string           name;
+    uint8_t               boneId{0};      // Maps to simulation::HitboxBone
+    std::vector<float>    vertices;       // x, y, z model-space coordinates (normalized to 1.80m height)
+    std::vector<uint32_t> indices;        // Triangle indices (3 per triangle)
+    std::vector<uint32_t> wireframeEdges; // Unique vertex index pairs (i0, i1) for zero-duplicate wireframe lines
+    float                 boundsMin[3]{0, 0, 0};
+    float                 boundsMax[3]{0, 0, 0};
+};
+
+struct CharacterMeshSet {
+    std::vector<CharacterMeshPart> parts;
+    float                          characterScale{1.0f};
+    bool                           loaded{false};
+};
+
+struct CharacterRenderModel {
+    LoadedModel bodyModel;
+    LoadedModel headModel;
+    bool        hasSeparateHead{false};
+};
+
 // Node name prefixes (case-insensitive), same convention as before:
 //   COL_*   -> collision only, not rendered
 //   NOCOL_* -> rendered only, no collision
 //   spawn*  -> empty node marking player spawn
 //   other   -> rendered AND collidable
 [[nodiscard]] bool LoadGlb(const std::string& path, LoadedModel& out);
+
+/// Extracts distinct sub-meshes and individual triangle geometry from character.glb
+/// categorizing parts (head, body, hands/arms, legs/feet) for true per-triangle collision.
+[[nodiscard]] bool LoadCharacterMeshes(const std::string& path, CharacterMeshSet& out);
+
+/// Loads character model split into head and body render models for real-time head pitch articulation.
+[[nodiscard]] bool LoadCharacterRenderModel(const std::string& path, CharacterRenderModel& out);
 
 } // namespace core

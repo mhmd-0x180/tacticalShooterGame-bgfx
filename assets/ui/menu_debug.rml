@@ -119,7 +119,7 @@
                 <div class="row-desc">Delays incoming and outgoing GNS network UDP packets by specified latency</div>
             </div>
             <div class="row-control">
-                <input type="range" min="0" max="1000" step="10" data-value="debug.fakePing" data-event-change="sync_debug" />
+                <input type="range" min="0" max="1000" step="10" data-value="debug.fakePing" data-event-input="sync_debug" data-event-change="sync_debug" />
                 <span class="control-val">{{ debug.fakePing }} ms</span>
             </div>
         </div>
@@ -130,7 +130,7 @@
                 <div class="row-desc">Simulates unstable internet by dropping random percentage of tick packets</div>
             </div>
             <div class="row-control">
-                <input type="range" min="0" max="100" step="1" data-value="debug.fakeLoss" data-event-change="sync_debug" />
+                <input type="range" min="0" max="100" step="1" data-value="debug.fakeLoss" data-event-input="sync_debug" data-event-change="sync_debug" />
                 <span class="control-val">{{ debug.fakeLoss }} %</span>
             </div>
         </div>
@@ -146,7 +146,7 @@
                 <div class="row-desc">Shifts weapon right (+) or left (-) in camera view-space</div>
             </div>
             <div class="row-control">
-                <input type="range" min="-0.2" max="0.2" step="0.005" data-value="debug.vmOffsetX" data-event-change="sync_debug" />
+                <input type="range" min="-0.2" max="0.2" step="0.005" data-value="debug.vmOffsetX" data-event-input="sync_debug" data-event-change="sync_debug" />
                 <span class="control-val">{{ debug.vmOffsetX }} m</span>
             </div>
         </div>
@@ -157,7 +157,7 @@
                 <div class="row-desc">Raises (+) or lowers (-) weapon in camera view-space</div>
             </div>
             <div class="row-control">
-                <input type="range" min="-0.2" max="0.2" step="0.005" data-value="debug.vmOffsetY" data-event-change="sync_debug" />
+                <input type="range" min="-0.2" max="0.2" step="0.005" data-value="debug.vmOffsetY" data-event-input="sync_debug" data-event-change="sync_debug" />
                 <span class="control-val">{{ debug.vmOffsetY }} m</span>
             </div>
         </div>
@@ -168,7 +168,7 @@
                 <div class="row-desc">Pushes forward (+) or brings closer to camera (-)</div>
             </div>
             <div class="row-control">
-                <input type="range" min="-0.2" max="0.2" step="0.005" data-value="debug.vmOffsetZ" data-event-change="sync_debug" />
+                <input type="range" min="-0.2" max="0.2" step="0.005" data-value="debug.vmOffsetZ" data-event-input="sync_debug" data-event-change="sync_debug" />
                 <span class="control-val">{{ debug.vmOffsetZ }} m</span>
             </div>
         </div>
@@ -179,7 +179,7 @@
                 <div class="row-desc">Rotates weapon left/right towards screen center / crosshair</div>
             </div>
             <div class="row-control">
-                <input type="range" min="-45" max="45" step="0.5" data-value="debug.vmYaw" data-event-change="sync_debug" />
+                <input type="range" min="-45" max="45" step="0.5" data-value="debug.vmYaw" data-event-input="sync_debug" data-event-change="sync_debug" />
                 <span class="control-val">{{ debug.vmYaw }} deg</span>
             </div>
         </div>
@@ -190,7 +190,7 @@
                 <div class="row-desc">Tilts weapon muzzle up (+) or down (-)</div>
             </div>
             <div class="row-control">
-                <input type="range" min="-30" max="30" step="0.5" data-value="debug.vmPitch" data-event-change="sync_debug" />
+                <input type="range" min="-30" max="30" step="0.5" data-value="debug.vmPitch" data-event-input="sync_debug" data-event-change="sync_debug" />
                 <span class="control-val">{{ debug.vmPitch }} deg</span>
             </div>
         </div>
@@ -201,7 +201,7 @@
                 <div class="row-desc">Tactical inward/outward weapon roll cant</div>
             </div>
             <div class="row-control">
-                <input type="range" min="-30" max="30" step="0.5" data-value="debug.vmRoll" data-event-change="sync_debug" />
+                <input type="range" min="-30" max="30" step="0.5" data-value="debug.vmRoll" data-event-input="sync_debug" data-event-change="sync_debug" />
                 <span class="control-val">{{ debug.vmRoll }} deg</span>
             </div>
         </div>
@@ -212,7 +212,7 @@
                 <div class="row-desc">Independent first-person weapon camera field of view</div>
             </div>
             <div class="row-control">
-                <input type="range" min="40" max="90" step="1" data-value="debug.vmFov" data-event-change="sync_debug" />
+                <input type="range" min="40" max="90" step="1" data-value="debug.vmFov" data-event-input="sync_debug" data-event-change="sync_debug" />
                 <span class="control-val">{{ debug.vmFov }} deg</span>
             </div>
         </div>

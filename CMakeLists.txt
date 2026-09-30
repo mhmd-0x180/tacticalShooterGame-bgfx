@@ -33,7 +33,7 @@ endif()
 if(MINGW)
     # Prefer static libraries (.a) over shared (.dll.a) when finding packages in MSYS2
     set(CMAKE_FIND_LIBRARY_SUFFIXES ".a" ${CMAKE_FIND_LIBRARY_SUFFIXES})
-    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -fuse-ld=lld -static -static-libgcc -static-libstdc++ -Wl,-Bstatic,--whole-archive -lwinpthread -Wl,--no-whole-archive")
+    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -static -static-libgcc -static-libstdc++ -Wl,-Bstatic,--whole-archive -lwinpthread -Wl,--no-whole-archive")
 endif()
 
 # -----------------------------------------------------------------------------
@@ -103,7 +103,7 @@ else()
         -Woverloaded-virtual
         -Wconversion
         -Wsign-conversion
-        -g
+        -g1                 # Minimal debug line tables for fast links and stack traces
         -mstackrealign      # Realign stack for SIMD on Windows x64 ABI
         $<$<PLATFORM_ID:Windows>:-mno-avx>
         $<$<PLATFORM_ID:Windows>:-mno-avx2>
@@ -119,17 +119,6 @@ else()
                 -Wl,-O1
                 -Wl,--as-needed
             >
-        )
-    endif()
-
-    # Statically link the MinGW/GCC runtime on Windows so client.exe/server.exe
-    # do not depend on libstdc++-6.dll, libgcc_s_seh-1.dll, or libwinpthread-1.dll
-    if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-        target_link_options(project_warnings_and_optimizations INTERFACE
-            -static-libgcc
-            -static-libstdc++
-            -static -lwinpthread
-            -Wl,--export-all-symbols
         )
     endif()
 endif()

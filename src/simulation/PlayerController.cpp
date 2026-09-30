@@ -336,7 +336,8 @@ HitboxSet BuildHitboxes(const PlayerStateHot& state) noexcept {
     const float yawRad   = state.viewAngles.y * DEG2RAD;
     const float pitchRad = state.viewAngles.x * DEG2RAD;
 
-    // Body Orientation Basis Axes
+    // Body Orientation Basis Axes matching character model orientation:
+    // When viewAngles.y = 90 (Facing +Y / North): forward = (0, 1, 0), right = (1, 0, 0)
     const Vec3 forward{std::cos(yawRad), std::sin(yawRad), 0.0f};
     const Vec3 right{std::sin(yawRad), -std::cos(yawRad), 0.0f};
     const Vec3 up{0.0f, 0.0f, 1.0f};
@@ -348,11 +349,10 @@ HitboxSet BuildHitboxes(const PlayerStateHot& state) noexcept {
     // 1. Head Hitbox (Oriented with both pitch and yaw)
     {
         OBB& head = set.bones[static_cast<size_t>(HitboxBone::Head)];
-        const float headZOffset = isCrouched ? 0.48f : 0.68f;
+        const float headZOffset = isCrouched ? 0.44f : 0.65f;
         head.center = state.position + up * headZOffset;
-        head.extents = Vec3{0.14f, 0.14f, 0.16f};
+        head.extents = Vec3{0.11f, 0.11f, 0.12f};
 
-        // Pitch-oriented head axes
         const Vec3 headForward{
             std::cos(yawRad) * std::cos(pitchRad),
             std::sin(yawRad) * std::cos(pitchRad),
@@ -363,34 +363,34 @@ HitboxSet BuildHitboxes(const PlayerStateHot& state) noexcept {
         head.axes[2] = head.axes[1].Cross(head.axes[0]).Normalized();
     }
 
-    // 2. Chest / Upper Torso Hitbox
+    // 2. Body / Torso Hitbox
     {
-        OBB& chest = set.bones[static_cast<size_t>(HitboxBone::Chest)];
-        const float chestZOffset = isCrouched ? 0.22f : 0.32f;
-        chest.center = state.position + up * chestZOffset;
-        chest.extents = Vec3{0.18f, 0.24f, 0.18f * heightScale};
-        chest.axes[0] = forward;
-        chest.axes[1] = right;
-        chest.axes[2] = up;
+        OBB& body = set.bones[static_cast<size_t>(HitboxBone::Body)];
+        const float bodyZOffset = isCrouched ? 0.12f : 0.18f;
+        body.center = state.position + up * bodyZOffset;
+        body.extents = Vec3{0.14f, 0.20f, 0.28f * heightScale};
+        body.axes[0] = forward;
+        body.axes[1] = right;
+        body.axes[2] = up;
     }
 
-    // 3. Pelvis / Lower Torso Hitbox
+    // 3. Hands Hitbox
     {
-        OBB& pelvis = set.bones[static_cast<size_t>(HitboxBone::Pelvis)];
-        const float pelvisZOffset = isCrouched ? 0.02f : 0.04f;
-        pelvis.center = state.position + up * pelvisZOffset;
-        pelvis.extents = Vec3{0.17f, 0.22f, 0.14f * heightScale};
-        pelvis.axes[0] = forward;
-        pelvis.axes[1] = right;
-        pelvis.axes[2] = up;
+        OBB& hands = set.bones[static_cast<size_t>(HitboxBone::Hands)];
+        const float handZOffset = isCrouched ? 0.05f : 0.10f;
+        hands.center = state.position + up * handZOffset + forward * 0.25f;
+        hands.extents = Vec3{0.12f, 0.16f, 0.12f * heightScale};
+        hands.axes[0] = forward;
+        hands.axes[1] = right;
+        hands.axes[2] = up;
     }
 
     // 4. Arms Hitbox
     {
         OBB& arms = set.bones[static_cast<size_t>(HitboxBone::Arms)];
-        const float armsZOffset = isCrouched ? 0.18f : 0.26f;
-        arms.center = state.position + up * armsZOffset;
-        arms.extents = Vec3{0.18f, 0.38f, 0.18f * heightScale};
+        const float armZOffset = isCrouched ? 0.14f : 0.20f;
+        arms.center = state.position + up * armZOffset;
+        arms.extents = Vec3{0.12f, 0.32f, 0.22f * heightScale};
         arms.axes[0] = forward;
         arms.axes[1] = right;
         arms.axes[2] = up;
@@ -399,9 +399,9 @@ HitboxSet BuildHitboxes(const PlayerStateHot& state) noexcept {
     // 5. Legs Hitbox
     {
         OBB& legs = set.bones[static_cast<size_t>(HitboxBone::Legs)];
-        const float legsZOffset = isCrouched ? -0.35f : -0.48f;
-        legs.center = state.position + up * legsZOffset;
-        legs.extents = Vec3{0.20f, 0.24f, 0.38f * heightScale};
+        const float legZOffset = isCrouched ? -0.32f : -0.44f;
+        legs.center = state.position + up * legZOffset;
+        legs.extents = Vec3{0.14f, 0.22f, 0.38f * heightScale};
         legs.axes[0] = forward;
         legs.axes[1] = right;
         legs.axes[2] = up;

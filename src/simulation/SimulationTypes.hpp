@@ -155,13 +155,21 @@ struct OBB {
 };
 
 enum class HitboxBone : uint8_t {
-    Head   = 0,
-    Chest  = 1,
-    Pelvis = 2,
-    Arms   = 3,
-    Legs   = 4,
-    Count  = 5
+    Head  = 0, // 'head' mesh in Blender
+    Body  = 1, // 'body' mesh in Blender
+    Hands = 2, // 'hands' mesh in Blender
+    Arms  = 3, // 'arms' mesh in Blender
+    Legs  = 4, // 'legs' mesh in Blender
+    Count = 5
 };
+
+// Aliases for compatibility
+inline constexpr HitboxBone HitboxBone_Chest  = HitboxBone::Body;
+inline constexpr HitboxBone HitboxBone_Pelvis = HitboxBone::Body;
+inline constexpr HitboxBone HitboxBone_LeftArm  = HitboxBone::Arms;
+inline constexpr HitboxBone HitboxBone_RightArm = HitboxBone::Arms;
+inline constexpr HitboxBone HitboxBone_LeftLeg  = HitboxBone::Legs;
+inline constexpr HitboxBone HitboxBone_RightLeg = HitboxBone::Legs;
 
 struct HitboxSet {
     std::array<OBB, static_cast<size_t>(HitboxBone::Count)> bones{};

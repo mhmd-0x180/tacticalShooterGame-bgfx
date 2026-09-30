@@ -110,7 +110,10 @@ private:
     renderer::BgfxRenderer              m_bgfxRenderer{};
     uint32_t                            m_mapModelHandle{0};
     uint32_t                            m_characterModelHandle{0};
+    uint32_t                            m_characterHeadModelHandle{0};
+    bool                                m_hasSeparateHeadModel{false};
     float                               m_characterScale{1.0f};
+    std::shared_ptr<core::CharacterMeshSet> m_characterMeshSet{nullptr};
     uint32_t                            m_weaponModelHandle{0};
     std::array<uint32_t, 5>             m_weaponModels{0, 0, 0, 0, 0}; // Indexed by WeaponId (1: M4A1, 2: AK12, 3: Deagle, 4: Korth)
 

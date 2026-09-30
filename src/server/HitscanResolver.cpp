@@ -9,12 +9,16 @@ namespace {
 
 [[nodiscard]] simulation::HitZone ConvertBoneToHitZone(HitboxBone bone) noexcept {
     switch (bone) {
-        case HitboxBone::Head:   return simulation::HitZone::Head;
-        case HitboxBone::Legs:   return simulation::HitZone::Legs;
-        case HitboxBone::Chest:
-        case HitboxBone::Pelvis:
+        case HitboxBone::Head:
+            return simulation::HitZone::Head;
+        case HitboxBone::Hands:
         case HitboxBone::Arms:
-        default:                 return simulation::HitZone::Body;
+            return simulation::HitZone::Arms;
+        case HitboxBone::Legs:
+            return simulation::HitZone::Legs;
+        case HitboxBone::Body:
+        default:
+            return simulation::HitZone::Body;
     }
 }
 
@@ -56,7 +60,7 @@ HitscanResult ResolveHitscan(
     float playerHitDistance = maxWeaponRange;
     uint32_t hitPlayerId = 0;
     Vec3 playerHitPoint{0.0f, 0.0f, 0.0f};
-    HitboxBone hitBone = HitboxBone::Chest;
+    HitboxBone hitBone = HitboxBone::Body;
 
     for (uint32_t targetId = 0; targetId < LagCompensator::MAX_TRACKED_PLAYERS; ++targetId) {
         if (targetId == shooterPlayerId) {
