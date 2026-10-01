@@ -14,8 +14,8 @@ inline constexpr uint32_t kPatch = 0;
 inline constexpr uint32_t kProtocolVersion = (0 << 16) | (1 << 8) | 0;
 
 inline constexpr std::string_view kSemVer        = "0.1.0";
-inline constexpr std::string_view kCommitHash    = "caa278a510d5864d6384a293fdf9407d541242c4";
-inline constexpr std::string_view kCommitShort   = "caa278a5";
+inline constexpr std::string_view kCommitHash    = "1716b1e80ad78538e2b23c4adec62307a3daeb9d";
+inline constexpr std::string_view kCommitShort   = "1716b1e8";
 inline constexpr std::string_view kBranch        = "main";
 inline constexpr std::string_view kTag           = "";
 inline constexpr bool             kIsDirty       = true;
@@ -26,7 +26,7 @@ inline constexpr std::string_view kArchitecture  = "x64";
 inline constexpr std::string_view kCompiler      = "GNU 16.2.0";
 inline constexpr std::string_view kCopyrightYear = "";
 
-inline constexpr std::string_view kShortString   = "v0.1.0-caa278a5-dirty";
-inline constexpr std::string_view kFullString    = "v0.1.0-caa278a5-dirty (Release, x64)";
+inline constexpr std::string_view kShortString   = "v0.1.0-1716b1e8-dirty";
+inline constexpr std::string_view kFullString    = "v0.1.0-1716b1e8-dirty (Release, x64)";
 
 } // namespace core::version

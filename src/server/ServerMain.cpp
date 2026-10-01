@@ -40,6 +40,8 @@
 #include "server/HitscanResolver.hpp"
 #include "server/ServerConsoleInput.hpp"
 #include "server/BotController.hpp"
+#include "server/ServerMapLoader.hpp"
+#include "core/vfs/VirtualFileSystem.hpp"
 
 namespace server {
 
@@ -102,85 +104,61 @@ void SignalHandler(int) {
 // Server Physical Arena Setup (Identical to Client glTF Map Geometry)
 // -----------------------------------------------------------------------------
 void InitializeArenaGeometry() {
-    auto resolveMap = [](const std::string& filename) -> std::string {
-        const std::string searchPaths[] = {
-            "assets/maps/" + filename,
-            "bin/assets/maps/" + filename,
-            "../assets/maps/" + filename,
-            "../../assets/maps/" + filename,
-            "../../../assets/maps/" + filename,
-            "assets/models/" + filename,
-            "bin/assets/models/" + filename,
-            "../assets/models/" + filename,
-            "../../assets/models/" + filename,
-            filename
-        };
-        for (const auto& sp : searchPaths) {
-            if (std::filesystem::exists(sp)) {
-                return sp;
+    bool mapLoaded = false;
+    if (core::vfs::VirtualFileSystem::Get().IsMounted()) {
+        auto mapSpan = core::vfs::VirtualFileSystem::Get().ReadFile("maps/new_dust2.bin");
+        if (mapSpan.empty()) {
+            mapSpan = core::vfs::VirtualFileSystem::Get().ReadFile("new_dust2.bin");
+        }
+        if (!mapSpan.empty()) {
+            server::ServerMapData mapData{};
+            if (server::ServerMapLoader::LoadMapFromMemory(mapSpan, g_collisionWorld, mapData)) {
+                mapLoaded = true;
+                if (!mapData.spawnPoints.empty()) {
+                    g_mapSpawnPos = simulation::Vec3{
+                        mapData.spawnPoints[0].position[0],
+                        mapData.spawnPoints[0].position[1],
+                        mapData.spawnPoints[0].position[2] + simulation::KinematicConfig::STAND_HALF_H + 0.5f
+                    };
+                    g_hasMapSpawn = true;
+                } else {
+                    const float spanZ = mapData.maxBounds[2] - mapData.minBounds[2];
+                    g_mapSpawnPos = simulation::Vec3{
+                        (mapData.minBounds[0] + mapData.maxBounds[0]) * 0.5f,
+                        (mapData.minBounds[1] + mapData.maxBounds[1]) * 0.5f,
+                        mapData.minBounds[2] + spanZ * 0.2f + simulation::KinematicConfig::STAND_HALF_H + 0.5f
+                    };
+                }
+
+                simulation::RaycastHit spawnHit{};
+                if (g_collisionWorld.Raycast(
+                    simulation::Vec3{g_mapSpawnPos.x, g_mapSpawnPos.y, g_mapSpawnPos.z + 10.0f},
+                    simulation::Vec3{0.0f, 0.0f, -1.0f},
+                    50.0f,
+                    spawnHit
+                )) {
+                    g_mapSpawnPos.z = spawnHit.hitPoint.z + simulation::KinematicConfig::STAND_HALF_H + 0.05f;
+                }
+
+                std::cout << "[Server] Loaded binary TACM map 'new_dust2.bin' from VFS into Jolt Physics." << std::endl;
             }
         }
-        return "";
-    };
-
-    std::string mapPath = resolveMap("new_dust2.glb");
-    if (!mapPath.empty()) {
-        core::LoadedModel mapModel;
-        if (core::LoadGlb(mapPath, mapModel)) {
-            if (!mapModel.colPositions.empty() && !mapModel.colIndices.empty()) {
-                g_collisionWorld.LoadStaticMesh(
-                    mapModel.colPositions.data(),
-                    mapModel.colPositions.size() / 3,
-                    mapModel.colIndices.data(),
-                    mapModel.colIndices.size()
-                );
-            }
-
-            if (mapModel.hasSpawn) {
-                g_mapSpawnPos = simulation::Vec3{
-                    mapModel.spawn[0],
-                    mapModel.spawn[1],
-                    mapModel.spawn[2] + simulation::KinematicConfig::STAND_HALF_H + 0.5f
-                };
-                g_hasMapSpawn = true;
-            } else {
-                const float spanZ = mapModel.boundsMax[2] - mapModel.boundsMin[2];
-                g_mapSpawnPos = simulation::Vec3{
-                    (mapModel.boundsMin[0] + mapModel.boundsMax[0]) * 0.5f,
-                    (mapModel.boundsMin[1] + mapModel.boundsMax[1]) * 0.5f,
-                    mapModel.boundsMin[2] + spanZ * 0.2f + simulation::KinematicConfig::STAND_HALF_H + 0.5f
-                };
-            }
-
-            // Snap accurately to floor geometry below spawn point if present
-            simulation::RaycastHit spawnHit{};
-            if (g_collisionWorld.Raycast(
-                simulation::Vec3{g_mapSpawnPos.x, g_mapSpawnPos.y, g_mapSpawnPos.z + 10.0f},
-                simulation::Vec3{0.0f, 0.0f, -1.0f},
-                50.0f,
-                spawnHit
-            )) {
-                g_mapSpawnPos.z = spawnHit.hitPoint.z + simulation::KinematicConfig::STAND_HALF_H + 0.05f;
-            }
-
-            std::cout << "[Server] Loaded map '" << mapPath << "' into Jolt Physics ("
-                      << (mapModel.colPositions.size() / 3) << " vertices, "
-                      << (mapModel.colIndices.size() / 3) << " triangles)." << std::endl;
-        } else {
-            std::cerr << "[Server] Failed to load GLB map: " << mapPath << std::endl;
-        }
-    } else {
-        std::cerr << "[Server] Map file 'new_dust2.glb' not found in search paths!" << std::endl;
     }
 
-    std::string charPath = resolveMap("character.glb");
-    if (charPath.empty()) charPath = resolveMap("characters/character.glb");
-    if (!charPath.empty()) {
-        auto charMeshSet = std::make_shared<core::CharacterMeshSet>();
-        if (core::LoadCharacterMeshes(charPath, *charMeshSet)) {
-            g_lagComp.SetCharacterMesh(charMeshSet);
-            std::cout << "[Server] Loaded character mesh '" << charPath << "' into LagCompensator ("
-                      << charMeshSet->parts.size() << " mesh parts for per-triangle collision)." << std::endl;
+    if (!mapLoaded) {
+        std::cerr << "[Server] Fatal: Map 'maps/new_dust2.bin' not found in mounted .pak archives!" << std::endl;
+    }
+
+    // Load character hitbox mesh strictly from VFS
+    if (core::vfs::VirtualFileSystem::Get().IsMounted()) {
+        auto hitSpan = core::vfs::VirtualFileSystem::Get().ReadFile("models/characters/character.thit");
+        if (!hitSpan.empty()) {
+            auto charMeshSet = std::make_shared<core::CharacterMeshSet>();
+            if (core::LoadCharacterMeshesFromBinaryMemory(hitSpan, *charMeshSet)) {
+                g_lagComp.SetCharacterMesh(charMeshSet);
+                std::cout << "[Server] Loaded character hitbox mesh 'character.thit' from VFS ("
+                          << charMeshSet->parts.size() << " parts)." << std::endl;
+            }
         }
     }
 }
@@ -666,6 +644,45 @@ int main(int argc, char* argv[]) {
     std::cout << "  Tactical Shooter Dedicated Server (128 Hz Monotonic)    " << std::endl;
     std::cout << "  Version: " << core::version::GetFullString() << std::endl;
     std::cout << "==========================================================" << std::endl;
+
+    // Mount all asset archives from paks/ container directory (or standalone .pak fallback)
+    const std::string pakDirs[] = {
+        "paks",
+        "bin/paks",
+        "build/bin/paks",
+        "../paks",
+        "../bin/paks",
+        "../../paks",
+        "../../bin/paks"
+    };
+    for (const auto& dir : pakDirs) {
+        if (std::filesystem::exists(dir) && std::filesystem::is_directory(dir)) {
+            core::vfs::VirtualFileSystem::Get().MountDirectory(dir);
+            break;
+        }
+    }
+
+    // Fallback: Check individual data.pak / base.pak if paks/ directory is not used
+    if (!core::vfs::VirtualFileSystem::Get().IsMounted()) {
+        const std::string pakCandidates[] = {
+            "data.pak",
+            "base.pak",
+            "bin/data.pak",
+            "bin/base.pak",
+            "build/bin/data.pak",
+            "build/bin/base.pak",
+            "../data.pak",
+            "../bin/data.pak",
+            "../../data.pak",
+            "../../bin/data.pak"
+        };
+        for (const auto& pak : pakCandidates) {
+            if (std::filesystem::exists(pak)) {
+                core::vfs::VirtualFileSystem::Get().Mount(pak);
+                break;
+            }
+        }
+    }
 
     // 1. Initialize GameNetworkingSockets
     SteamDatagramErrMsg errMsg;

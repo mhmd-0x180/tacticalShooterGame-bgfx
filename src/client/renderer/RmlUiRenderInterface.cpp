@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <fstream>
 #include <filesystem>
+#include "core/vfs/VirtualFileSystem.hpp"
 
 namespace client::renderer {
 
@@ -35,38 +36,27 @@ bgfx::ShaderHandle LoadShader(const char* name)
         default:                             dir = "glsl";  break;
     }
 
-    const std::string searchPrefixes[] = {
-        "shaders/",
-        "bin/shaders/",
-        "../shaders/",
-        "../../shaders/",
-        "../../../shaders/",
-        "TacticalShooterGame/shaders/",
-    };
-
-    const std::string exts[] = { ".bin", "" };
-
-    for (const auto& prefix : searchPrefixes) {
-        for (const auto& ext : exts) {
-            std::string path = prefix + dir + "/" + name + ext;
-            if (!std::filesystem::exists(path)) {
-                path = prefix + name + ext;
+    if (core::vfs::VirtualFileSystem::Get().IsMounted()) {
+        const std::string vfsPaths[] = {
+            std::string("shaders/") + dir + "/" + name + ".bin",
+            std::string("shaders/") + dir + "/" + name,
+            std::string("shaders/") + name + ".bin",
+            std::string("shaders/") + name
+        };
+        for (const auto& vp : vfsPaths) {
+            auto mem = core::vfs::VirtualFileSystem::Get().ReadFile(vp);
+            if (!mem.empty()) {
+                const bgfx::Memory* bgfxMem = bgfx::alloc(static_cast<uint32_t>(mem.size()) + 1);
+                std::memcpy(bgfxMem->data, mem.data(), mem.size());
+                bgfxMem->data[bgfxMem->size - 1] = '\0';
+                bgfx::ShaderHandle h = bgfx::createShader(bgfxMem);
+                bgfx::setName(h, name);
+                return h;
             }
-            if (!std::filesystem::exists(path)) continue;
-
-            std::ifstream f(path, std::ios::binary | std::ios::ate);
-            if (!f) continue;
-            std::streamsize size = f.tellg();
-            f.seekg(0);
-            const bgfx::Memory* mem = bgfx::alloc((uint32_t)size + 1);
-            f.read((char*)mem->data, size);
-            mem->data[mem->size - 1] = '\0';
-            bgfx::ShaderHandle h = bgfx::createShader(mem);
-            bgfx::setName(h, name);
-            return h;
         }
     }
-    std::fprintf(stderr, "[RmlUiRenderInterface] missing shader '%s'\n", name);
+
+    std::fprintf(stderr, "[RmlUiRenderInterface] Missing shader '%s' in mounted .pak archives!\n", name);
     return BGFX_INVALID_HANDLE;
 }
 
@@ -212,35 +202,58 @@ void RmlUiRenderInterface::ReleaseGeometry(Rml::CompiledGeometryHandle geometry)
 
 Rml::TextureHandle RmlUiRenderInterface::LoadTexture(Rml::Vector2i& texture_dimensions, const Rml::String& source)
 {
-    const std::string searchPrefixes[] = {
-        "",
-        "assets/ui/",
-        "assets/",
-        "bin/assets/ui/",
-        "bin/assets/",
-        "../assets/ui/",
-        "../assets/",
-        "../../assets/ui/",
-        "../../assets/",
-    };
-
-    std::string foundPath;
-    for (const auto& prefix : searchPrefixes) {
-        std::string p = prefix + source;
-        if (std::filesystem::exists(p)) {
-            foundPath = p;
-            break;
+    // 1. Try VFS memory span first
+    SDL_Surface* surface = nullptr;
+    if (core::vfs::VirtualFileSystem::Get().IsMounted()) {
+        auto mem = core::vfs::VirtualFileSystem::Get().ReadFile(source);
+        if (mem.empty()) {
+            mem = core::vfs::VirtualFileSystem::Get().ReadFile("ui/" + source);
+        }
+        if (!mem.empty()) {
+            SDL_IOStream* io = SDL_IOFromConstMem(mem.data(), mem.size());
+            if (io) {
+                surface = SDL_LoadPNG_IO(io, true);
+                if (!surface) {
+                    SDL_IOStream* io2 = SDL_IOFromConstMem(mem.data(), mem.size());
+                    if (io2) {
+                        surface = SDL_LoadJPG_IO(io2, true);
+                    }
+                }
+            }
         }
     }
 
-    if (foundPath.empty()) {
-        return 0;
+    if (!surface) {
+        const std::string searchPrefixes[] = {
+            "",
+            "ui/",
+            "assets/ui/",
+            "assets/",
+            "bin/assets/ui/",
+            "bin/assets/",
+            "../assets/ui/",
+            "../../assets/ui/"
+        };
+
+        std::string foundPath;
+        for (const auto& prefix : searchPrefixes) {
+            std::string p = prefix + source;
+            if (std::filesystem::exists(p)) {
+                foundPath = p;
+                break;
+            }
+        }
+
+        if (foundPath.empty()) {
+            return 0;
+        }
+
+        surface = SDL_LoadPNG(foundPath.c_str());
+        if (!surface) {
+            surface = SDL_LoadJPG(foundPath.c_str());
+        }
     }
 
-    SDL_Surface* surface = SDL_LoadPNG(foundPath.c_str());
-    if (!surface) {
-        surface = SDL_LoadJPG(foundPath.c_str());
-    }
     if (!surface) {
         return 0;
     }

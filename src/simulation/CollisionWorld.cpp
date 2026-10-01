@@ -48,12 +48,6 @@ namespace simulation {
 // -----------------------------------------------------------------------------
 // Jolt Layer Definitions
 // -----------------------------------------------------------------------------
-namespace Layers {
-    static constexpr JPH::ObjectLayer NON_MOVING = 0; // Static map geometry
-    static constexpr JPH::ObjectLayer MOVING     = 1; // Dynamic characters / hitboxes
-    static constexpr JPH::ObjectLayer NUM_LAYERS = 2;
-}
-
 namespace BroadPhaseLayers {
     static constexpr JPH::BroadPhaseLayer NON_MOVING(0);
     static constexpr JPH::BroadPhaseLayer MOVING(1);
@@ -339,6 +333,43 @@ void CollisionWorld::LoadStaticMesh(
     );
 
     m_impl->physicsSystem->OptimizeBroadPhase();
+}
+
+void CollisionWorld::LoadStaticShape(const JPH::Shape* shape) noexcept {
+    if (!m_impl || !m_impl->physicsSystem || !shape) {
+        return;
+    }
+
+    auto& bodyInterface = m_impl->physicsSystem->GetBodyInterface();
+
+    // Destroy existing level geometry if reloading
+    if (!m_impl->staticBodyId.IsInvalid()) {
+        bodyInterface.RemoveBody(m_impl->staticBodyId);
+        bodyInterface.DestroyBody(m_impl->staticBodyId);
+        m_impl->staticBodyId = JPH::BodyID();
+    }
+
+    JPH::BodyCreationSettings bodySettings(
+        shape,
+        JPH::RVec3::sZero(),
+        JPH::Quat::sIdentity(),
+        JPH::EMotionType::Static,
+        Layers::NON_MOVING
+    );
+
+    bodySettings.mFriction    = 0.0f;
+    bodySettings.mRestitution = 0.0f;
+
+    m_impl->staticBodyId = bodyInterface.CreateAndAddBody(
+        bodySettings,
+        JPH::EActivation::DontActivate
+    );
+
+    m_impl->physicsSystem->OptimizeBroadPhase();
+}
+
+JPH::PhysicsSystem* CollisionWorld::GetPhysicsSystem() noexcept {
+    return m_impl ? m_impl->physicsSystem.get() : nullptr;
 }
 
 const float* CollisionWorld::GetStaticVertices() const noexcept {

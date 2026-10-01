@@ -79,22 +79,7 @@ bool TelemetryHUD::Initialize(Rml::Context* context, const std::string& rmlPath)
 
     m_dataModelHandle = constructor.GetModelHandle();
 
-    // 2. Load RML Document with multi-path fallbacks
-    const std::string candidatePaths[] = {
-        rmlPath,
-        "assets/ui/perf_metrics.rml",
-        "bin/assets/ui/perf_metrics.rml",
-        "../assets/ui/perf_metrics.rml",
-        "../../assets/ui/perf_metrics.rml"
-    };
-
-    for (const auto& path : candidatePaths) {
-        m_document = m_context->LoadDocument(path);
-        if (m_document) {
-            break;
-        }
-    }
-
+    m_document = m_context->LoadDocument(rmlPath);
     if (!m_document) {
         std::cerr << "[TelemetryHUD] Failed to load RML document from path: " << rmlPath << std::endl;
         return false;

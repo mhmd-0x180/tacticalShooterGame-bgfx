@@ -11,6 +11,7 @@
 #include "core/GltfLoader.hpp"
 #include "renderer/RmlUiSystemInterface.hpp"
 #include "renderer/RmlUiRenderInterface.hpp"
+#include "renderer/RmlUiFileInterface.hpp"
 #include "ui/TelemetryHUD.hpp"
 #include "ClientConsoleOverlay.hpp"
 #include "MenuSystem.hpp"
@@ -108,6 +109,7 @@ private:
 
     // Subsystem Components
     renderer::BgfxRenderer              m_bgfxRenderer{};
+    bool                                m_useBinaryMapRenderer{false};
     uint32_t                            m_mapModelHandle{0};
     uint32_t                            m_characterModelHandle{0};
     uint32_t                            m_characterHeadModelHandle{0};
@@ -136,6 +138,7 @@ private:
 
     // RmlUi 2D HUD Subsystem
     renderer::RmlUiSystemInterface      m_rmlSystemInterface{};
+    renderer::RmlUiFileInterface        m_rmlFileInterface{};
     renderer::RmlUiRenderInterface      m_rmlRenderInterface{};
     Rml::Context*                       m_rmlContext{nullptr};
     ui::TelemetryHUD                    m_telemetryHUD{};

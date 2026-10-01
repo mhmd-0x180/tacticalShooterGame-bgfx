@@ -320,15 +320,15 @@ endif()
 # -----------------------------------------------------------------------------
 add_executable(server
     src/server/ServerMain.cpp
+    src/server/ServerMapLoader.cpp
     src/server/LagCompensator.cpp
     src/server/HitscanResolver.cpp
     src/server/ServerConsoleInput.cpp
     src/server/BotController.cpp
     src/core/EntityRegistry.cpp
     src/core/JobSystem.cpp
-    src/core/GltfImporter.cpp
     src/core/GltfLoader.cpp
-    src/core/MapLoader.cpp
+    src/core/vfs/VirtualFileSystem.cpp
 )
 
 target_compile_definitions(server PRIVATE HEADLESS_SERVER=1)
@@ -381,10 +381,11 @@ add_executable(client
     src/client/renderer/RmlUiSystemInterface.cpp
     src/client/renderer/RmlUiRenderInterface.cpp
     src/client/audio/AudioSystem.cpp
+    src/server/ServerMapLoader.cpp
     src/core/EntityRegistry.cpp
     src/core/JobSystem.cpp
     src/core/GltfLoader.cpp
-    src/core/MapLoader.cpp
+    src/core/vfs/VirtualFileSystem.cpp
 )
 
 target_include_directories(client
@@ -437,10 +438,110 @@ if(WIN32)
 endif()
 
 # -----------------------------------------------------------------------------
+# Target 4: Standalone Asset Pipeline Tools (MapBaker, ModelBaker, PakTool, AssetCooker)
+# -----------------------------------------------------------------------------
+add_executable(MapBaker
+    src/tools/MapBaker.cpp
+    src/core/Logger.cpp
+)
+target_include_directories(MapBaker
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+    SYSTEM PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/cgltf
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/JoltPhysics
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/bx/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/bimg/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern
+)
+target_link_libraries(MapBaker
+    PRIVATE
+        project_warnings_and_optimizations
+        Jolt
+        SDL3::SDL3
+        bimg_encode
+        bimg
+        bx
+        Threads::Threads
+)
+if(WIN32)
+    target_link_libraries(MapBaker PRIVATE dbghelp ws2_32)
+endif()
+
+add_executable(ModelBaker
+    src/tools/ModelBaker.cpp
+    src/core/GltfLoader.cpp
+    src/core/Logger.cpp
+    src/core/vfs/VirtualFileSystem.cpp
+)
+target_include_directories(ModelBaker
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+    SYSTEM PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/cgltf
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/JoltPhysics
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/bx/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/bimg/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern
+)
+target_link_libraries(ModelBaker
+    PRIVATE
+        project_warnings_and_optimizations
+        Jolt
+        SDL3::SDL3
+        bimg_encode
+        bimg
+        bx
+        Threads::Threads
+)
+if(WIN32)
+    target_link_libraries(ModelBaker PRIVATE dbghelp ws2_32)
+endif()
+
+add_executable(PakTool
+    src/tools/PakTool.cpp
+)
+target_include_directories(PakTool
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_link_libraries(PakTool
+    PRIVATE
+        project_warnings_and_optimizations
+        Threads::Threads
+)
+
+add_executable(AssetCooker
+    src/tools/AssetCooker.cpp
+    src/core/GltfLoader.cpp
+    src/core/Logger.cpp
+    src/core/vfs/VirtualFileSystem.cpp
+)
+target_include_directories(AssetCooker
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+    SYSTEM PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/cgltf
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/JoltPhysics
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/bx/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/bimg/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern
+)
+target_link_libraries(AssetCooker
+    PRIVATE
+        project_warnings_and_optimizations
+        Jolt
+        SDL3::SDL3
+        bimg_encode
+        bimg
+        bx
+        Threads::Threads
+)
+if(WIN32)
+    target_link_libraries(AssetCooker PRIVATE dbghelp ws2_32)
+endif()
+
+# -----------------------------------------------------------------------------
 # bgfx Shader Compilation
 # -----------------------------------------------------------------------------
-set(BGFX_SHADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
-set(BGFX_SHADER_OUT_DIR "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders")
+set(BGFX_SHADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders")
+set(BGFX_SHADER_OUT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/baked/shaders")
 
 file(MAKE_DIRECTORY "${BGFX_SHADER_OUT_DIR}/dx11")
 file(MAKE_DIRECTORY "${BGFX_SHADER_OUT_DIR}/spirv")
@@ -452,6 +553,7 @@ if(COMMAND bgfx_compile_shaders)
         SHADERS
             ${BGFX_SHADERS_DIR}/vs_forward.sc
             ${BGFX_SHADERS_DIR}/vs_line.sc
+            ${BGFX_SHADERS_DIR}/vs_map.sc
         VARYING_DEF ${BGFX_SHADERS_DIR}/varying.def.sc
         OUTPUT_DIR ${BGFX_SHADER_OUT_DIR}
         INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
@@ -470,6 +572,7 @@ if(COMMAND bgfx_compile_shaders)
             ${BGFX_SHADERS_DIR}/fs_forward.sc
             ${BGFX_SHADERS_DIR}/fs_line.sc
             ${BGFX_SHADERS_DIR}/fs_rmlui.sc
+            ${BGFX_SHADERS_DIR}/fs_map.sc
         VARYING_DEF ${BGFX_SHADERS_DIR}/varying.def.sc
         OUTPUT_DIR ${BGFX_SHADER_OUT_DIR}
         INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
@@ -516,6 +619,19 @@ if(TARGET shaderc)
         COMMENT "Compiling fs_rmlui.sc to DX11..."
     )
 
+    add_custom_command(
+        OUTPUT ${BGFX_SHADER_OUT_DIR}/dx11/vs_map.bin
+        COMMAND shaderc -f ${BGFX_SHADERS_DIR}/vs_map.sc -o ${BGFX_SHADER_OUT_DIR}/dx11/vs_map.bin --type vertex --platform windows -p s_5_0 -O 3 --varyingdef ${BGFX_SHADERS_DIR}/varying.def.sc -i ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
+        DEPENDS ${BGFX_SHADERS_DIR}/vs_map.sc ${BGFX_SHADERS_DIR}/varying.def.sc
+        COMMENT "Compiling vs_map.sc to DX11..."
+    )
+    add_custom_command(
+        OUTPUT ${BGFX_SHADER_OUT_DIR}/dx11/fs_map.bin
+        COMMAND shaderc -f ${BGFX_SHADERS_DIR}/fs_map.sc -o ${BGFX_SHADER_OUT_DIR}/dx11/fs_map.bin --type fragment --platform windows -p s_5_0 -O 3 --varyingdef ${BGFX_SHADERS_DIR}/varying.def.sc -i ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
+        DEPENDS ${BGFX_SHADERS_DIR}/fs_map.sc ${BGFX_SHADERS_DIR}/varying.def.sc
+        COMMENT "Compiling fs_map.sc to DX11..."
+    )
+
     # SPIR-V (Vulkan)
     add_custom_command(
         OUTPUT ${BGFX_SHADER_OUT_DIR}/spirv/vs_forward.bin
@@ -553,6 +669,18 @@ if(TARGET shaderc)
         DEPENDS ${BGFX_SHADERS_DIR}/fs_rmlui.sc ${BGFX_SHADERS_DIR}/varying.def.sc
         COMMENT "Compiling fs_rmlui.sc to SPIR-V (Vulkan)..."
     )
+    add_custom_command(
+        OUTPUT ${BGFX_SHADER_OUT_DIR}/spirv/vs_map.bin
+        COMMAND shaderc -f ${BGFX_SHADERS_DIR}/vs_map.sc -o ${BGFX_SHADER_OUT_DIR}/spirv/vs_map.bin --type vertex --platform windows -p spirv -O 3 --varyingdef ${BGFX_SHADERS_DIR}/varying.def.sc -i ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
+        DEPENDS ${BGFX_SHADERS_DIR}/vs_map.sc ${BGFX_SHADERS_DIR}/varying.def.sc
+        COMMENT "Compiling vs_map.sc to SPIR-V (Vulkan)..."
+    )
+    add_custom_command(
+        OUTPUT ${BGFX_SHADER_OUT_DIR}/spirv/fs_map.bin
+        COMMAND shaderc -f ${BGFX_SHADERS_DIR}/fs_map.sc -o ${BGFX_SHADER_OUT_DIR}/spirv/fs_map.bin --type fragment --platform windows -p spirv -O 3 --varyingdef ${BGFX_SHADERS_DIR}/varying.def.sc -i ${CMAKE_CURRENT_SOURCE_DIR}/extern/bgfx/src
+        DEPENDS ${BGFX_SHADERS_DIR}/fs_map.sc ${BGFX_SHADERS_DIR}/varying.def.sc
+        COMMENT "Compiling fs_map.sc to SPIR-V (Vulkan)..."
+    )
 
     add_custom_target(compile_bgfx_shaders ALL
         DEPENDS
@@ -562,36 +690,23 @@ if(TARGET shaderc)
             ${BGFX_SHADER_OUT_DIR}/dx11/fs_line.bin
             ${BGFX_SHADER_OUT_DIR}/dx11/vs_rmlui.bin
             ${BGFX_SHADER_OUT_DIR}/dx11/fs_rmlui.bin
+            ${BGFX_SHADER_OUT_DIR}/dx11/vs_map.bin
+            ${BGFX_SHADER_OUT_DIR}/dx11/fs_map.bin
             ${BGFX_SHADER_OUT_DIR}/spirv/vs_forward.bin
             ${BGFX_SHADER_OUT_DIR}/spirv/fs_forward.bin
             ${BGFX_SHADER_OUT_DIR}/spirv/vs_line.bin
             ${BGFX_SHADER_OUT_DIR}/spirv/fs_line.bin
             ${BGFX_SHADER_OUT_DIR}/spirv/vs_rmlui.bin
             ${BGFX_SHADER_OUT_DIR}/spirv/fs_rmlui.bin
+            ${BGFX_SHADER_OUT_DIR}/spirv/vs_map.bin
+            ${BGFX_SHADER_OUT_DIR}/spirv/fs_map.bin
     )
     add_dependencies(client compile_bgfx_shaders)
 endif()
 
-# Ensure shaders and assets are copied next to client.exe in bin/
-add_custom_target(copy_shaders ALL
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_CURRENT_SOURCE_DIR}/shaders
-        ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders
-    COMMENT "Copying shaders to runtime output directory..."
-)
-add_dependencies(client copy_shaders)
-
 file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/extern/RmlUi/Samples/assets/RobotoMono-Regular.ttf"
           "${CMAKE_CURRENT_SOURCE_DIR}/extern/RmlUi/Samples/assets/RobotoMono-Bold.ttf"
      DESTINATION "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts")
-
-add_custom_target(copy_assets ALL
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_CURRENT_SOURCE_DIR}/assets
-        ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets
-    COMMENT "Copying UI and game assets to runtime output directory..."
-)
-add_dependencies(client copy_assets)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     set_source_files_properties(
@@ -605,6 +720,9 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         src/client/ClientConsoleOverlay.cpp
         src/client/HudOverlay.cpp
         src/core/GltfLoader.cpp
+        src/server/ServerMapLoader.cpp
+        src/tools/MapBaker.cpp
+        src/tools/ModelBaker.cpp
         PROPERTIES COMPILE_OPTIONS "-Wno-conversion;-Wno-sign-conversion;-Wno-shadow;-Wno-unused-parameter;-Wno-unused-variable;-Wno-missing-field-initializers;-Wno-pedantic"
     )
 endif()

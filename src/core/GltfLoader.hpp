@@ -1,12 +1,11 @@
 #pragma once
-// Replaces GltfImporter.hpp. Same cgltf backend, but bakes node world transforms
-// into the vertices at import time and also emits collision-ready triangle soup,
-// so LoadMapClient/LoadMapServer no longer need a separate .geom bake step for
-// anything driven straight off the .glb (props still fine via your existing path).
+// High-performance glTF / GLB loader using cgltf. Bakes node transforms
+// into world-space vertices and emits collision-ready triangle soups.
 
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <span>
 
 namespace core {
 
@@ -67,14 +66,27 @@ struct CharacterRenderModel {
 //   COL_*   -> collision only, not rendered
 //   NOCOL_* -> rendered only, no collision
 //   spawn*  -> empty node marking player spawn
-//   other   -> rendered AND collidable
 [[nodiscard]] bool LoadGlb(const std::string& path, LoadedModel& out);
+[[nodiscard]] bool LoadGlbFromMemory(std::span<const uint8_t> buffer, LoadedModel& out, const std::string& baseDir = "");
 
 /// Extracts distinct sub-meshes and individual triangle geometry from character.glb
 /// categorizing parts (head, body, hands/arms, legs/feet) for true per-triangle collision.
 [[nodiscard]] bool LoadCharacterMeshes(const std::string& path, CharacterMeshSet& out);
+[[nodiscard]] bool LoadCharacterMeshesFromMemory(std::span<const uint8_t> buffer, CharacterMeshSet& out);
 
 /// Loads character model split into head and body render models for real-time head pitch articulation.
 [[nodiscard]] bool LoadCharacterRenderModel(const std::string& path, CharacterRenderModel& out);
+[[nodiscard]] bool LoadCharacterRenderModelFromMemory(std::span<const uint8_t> buffer, CharacterRenderModel& out);
+
+// -----------------------------------------------------------------------------
+// Pre-Baked Binary Model & Hitbox Serializers / Deserializers
+// -----------------------------------------------------------------------------
+[[nodiscard]] bool SaveModelToBinary(const std::string& outPath, const LoadedModel& model);
+[[nodiscard]] bool LoadModelFromBinary(const std::string& path, LoadedModel& out);
+[[nodiscard]] bool LoadModelFromBinaryMemory(std::span<const uint8_t> buffer, LoadedModel& out);
+
+[[nodiscard]] bool SaveCharacterMeshesToBinary(const std::string& outPath, const CharacterMeshSet& set);
+[[nodiscard]] bool LoadCharacterMeshesFromBinary(const std::string& path, CharacterMeshSet& out);
+[[nodiscard]] bool LoadCharacterMeshesFromBinaryMemory(std::span<const uint8_t> buffer, CharacterMeshSet& out);
 
 } // namespace core

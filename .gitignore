@@ -41,6 +41,17 @@ _deps/
 *.log
 crash_*.txt
 
+# Baked assets and runtime packages
+assets/baked/
+*.pak
+*.bin
+paks/
+
+# Local runtime configs
+config.cfg
+autoexec.cfg
+config/
+
 # OS generated files
 Thumbs.db
 Desktop.ini

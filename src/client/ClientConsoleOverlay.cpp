@@ -188,26 +188,13 @@ bool ClientConsoleOverlay::Init(Rml::Context* context,
         return false;
     }
 
-    // Try loading the RML document from the given path and fallbacks
-    const std::string fallbacks[] = {
-        rmlPath,
-        "bin/" + rmlPath,
-        "../" + rmlPath,
-        "../../" + rmlPath,
-    };
-
-    for (const auto& path : fallbacks) {
-        m_document = context->LoadDocument(path);
-        if (m_document) {
-            LOG_INFO(core::LogCategory::Render,
-                     "[ConsoleOverlay] Loaded console document: {}", path);
-            break;
-        }
-    }
-
-    if (!m_document) {
+    m_document = context->LoadDocument(rmlPath);
+    if (m_document) {
+        LOG_INFO(core::LogCategory::Render,
+                 "[ConsoleOverlay] Loaded console document: {}", rmlPath);
+    } else {
         LOG_ERROR(core::LogCategory::Render,
-                  "[ConsoleOverlay] Failed to load console.rml from any search path.");
+                  "[ConsoleOverlay] Failed to load console document: {}", rmlPath);
         return false;
     }
 

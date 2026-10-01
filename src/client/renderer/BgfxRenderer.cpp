@@ -1,5 +1,8 @@
 #include "BgfxRenderer.hpp"
 #include "core/GltfLoader.hpp"
+#include "core/Logger.hpp"
+#include "core/vfs/VirtualFileSystem.hpp"
+#include "core/JobSystem.hpp"
 
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
@@ -7,9 +10,13 @@
 #pragma GCC diagnostic ignored "-Wsign-conversion"
 #pragma GCC diagnostic ignored "-Wpedantic"
 #pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wnon-virtual-dtor"
 #endif
 
 #include <SDL3/SDL.h>
+#include <bx/allocator.h>
+#include <bx/readerwriter.h>
+#include <bimg/bimg.h>
 
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
@@ -22,6 +29,7 @@
 #include <vector>
 #include <filesystem>
 #include <cmath>
+#include <unordered_set>
 
 namespace client::renderer {
 
@@ -37,40 +45,27 @@ bgfx::ShaderHandle LoadShader(const char* name)
         default:                             dir = "glsl";  break;
     }
 
-    const std::string searchPrefixes[] = {
-        "shaders/",
-        "bin/shaders/",
-        "../shaders/",
-        "../../shaders/",
-        "../../../shaders/",
-        "TacticalShooterGame/shaders/",
-    };
-
-    const std::string exts[] = { ".bin", "" };
-
-    for (const auto& prefix : searchPrefixes) {
-        for (const auto& ext : exts) {
-            // Check prefix + dir + "/" + name + ext (e.g. shaders/dx11/vs_forward.bin)
-            std::string path = prefix + dir + "/" + name + ext;
-            if (!std::filesystem::exists(path)) {
-                // Also check directly without dir (e.g. shaders/vs_forward.bin)
-                path = prefix + name + ext;
+    if (core::vfs::VirtualFileSystem::Get().IsMounted()) {
+        const std::string vfsPaths[] = {
+            std::string("shaders/") + dir + "/" + name + ".bin",
+            std::string("shaders/") + dir + "/" + name,
+            std::string("shaders/") + name + ".bin",
+            std::string("shaders/") + name
+        };
+        for (const auto& vp : vfsPaths) {
+            auto mem = core::vfs::VirtualFileSystem::Get().ReadFile(vp);
+            if (!mem.empty()) {
+                const bgfx::Memory* bgfxMem = bgfx::alloc(static_cast<uint32_t>(mem.size()) + 1);
+                std::memcpy(bgfxMem->data, mem.data(), mem.size());
+                bgfxMem->data[bgfxMem->size - 1] = '\0';
+                bgfx::ShaderHandle h = bgfx::createShader(bgfxMem);
+                bgfx::setName(h, name);
+                return h;
             }
-            if (!std::filesystem::exists(path)) continue;
-
-            std::ifstream f(path, std::ios::binary | std::ios::ate);
-            if (!f) continue;
-            std::streamsize size = f.tellg();
-            f.seekg(0);
-            const bgfx::Memory* mem = bgfx::alloc((uint32_t)size + 1);
-            f.read((char*)mem->data, size);
-            mem->data[mem->size - 1] = '\0';
-            bgfx::ShaderHandle h = bgfx::createShader(mem);
-            bgfx::setName(h, name);
-            return h;
         }
     }
-    std::fprintf(stderr, "[BgfxRenderer] missing shader '%s'\n", name);
+
+    std::fprintf(stderr, "[BgfxRenderer] Missing shader '%s' in mounted .pak archives!\n", name);
     return BGFX_INVALID_HANDLE;
 }
 
@@ -183,6 +178,36 @@ bool BgfxRenderer::Frustum::IntersectsAABB(const AABB& aabb, const float* worldM
     return true;
 }
 
+bool BgfxRenderer::Frustum::IntersectsAABB(const float minBounds[3], const float maxBounds[3]) const noexcept
+{
+    const float center[3] = {
+        (minBounds[0] + maxBounds[0]) * 0.5f,
+        (minBounds[1] + maxBounds[1]) * 0.5f,
+        (minBounds[2] + maxBounds[2]) * 0.5f
+    };
+    const float extent[3] = {
+        (maxBounds[0] - minBounds[0]) * 0.5f,
+        (maxBounds[1] - minBounds[1]) * 0.5f,
+        (maxBounds[2] - minBounds[2]) * 0.5f
+    };
+
+    for (int i = 0; i < 6; ++i) {
+        const float nx = planes[i].normal[0];
+        const float ny = planes[i].normal[1];
+        const float nz = planes[i].normal[2];
+
+        const float effectiveRadius = extent[0] * std::abs(nx) +
+                                      extent[1] * std::abs(ny) +
+                                      extent[2] * std::abs(nz);
+
+        const float signedDist = (nx * center[0] + ny * center[1] + nz * center[2]) + planes[i].dist;
+        if (signedDist < -effectiveRadius) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool BgfxRenderer::Init(SDL_Window* window, int w, int h, bgfx::RendererType::Enum backend)
 {
     mW = w; mH = h;
@@ -210,6 +235,10 @@ bool BgfxRenderer::Init(SDL_Window* window, int w, int h, bgfx::RendererType::En
     bgfx::setViewOrder(0, 3, viewOrder);
     bgfx::setDebug(BGFX_DEBUG_NONE);
 
+    // Reserve index 0 as null/invalid model handle
+    mModels.clear();
+    mModels.emplace_back(); // index 0 is invalid/empty model
+
     mLayout.begin()
         .add(bgfx::Attrib::Position,  3, bgfx::AttribType::Float)
         .add(bgfx::Attrib::Normal,    3, bgfx::AttribType::Float)
@@ -217,10 +246,25 @@ bool BgfxRenderer::Init(SDL_Window* window, int w, int h, bgfx::RendererType::En
         .add(bgfx::Attrib::Color0,    4, bgfx::AttribType::Uint8, true)
         .end();
 
+    mMapLayout.begin()
+        .add(bgfx::Attrib::Position,  3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Normal,    3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+        .end();
+
     bgfx::ShaderHandle vs = LoadShader("vs_forward");
     bgfx::ShaderHandle fs = LoadShader("fs_forward");
     if (!bgfx::isValid(vs) || !bgfx::isValid(fs)) { bgfx::shutdown(); return false; }
     mProgram = bgfx::createProgram(vs, fs, true);
+
+    // Load dedicated map shader (vs_map/fs_map) with fallback to forward shader
+    bgfx::ShaderHandle mapVs = LoadShader("vs_map");
+    bgfx::ShaderHandle mapFs = LoadShader("fs_map");
+    if (bgfx::isValid(mapVs) && bgfx::isValid(mapFs)) {
+        mMapProgram = bgfx::createProgram(mapVs, mapFs, true);
+    } else {
+        mMapProgram = mProgram;
+    }
 
     bgfx::ShaderHandle lvs = LoadShader("vs_line");
     bgfx::ShaderHandle lfs = LoadShader("fs_line");
@@ -622,8 +666,428 @@ const char* BgfxRenderer::GetBackendStr() const noexcept
     }
 }
 
+bool BgfxRenderer::LoadBinaryMap(const std::string& binaryMapPath)
+{
+    // 1. Try VFS first if mounted
+    if (core::vfs::VirtualFileSystem::Get().IsMounted()) {
+        auto mem = core::vfs::VirtualFileSystem::Get().ReadFile(binaryMapPath);
+        if (!mem.empty()) {
+            return LoadBinaryMapFromMemory(mem, binaryMapPath);
+        }
+    }
+
+    // 2. Direct disk fallback
+    std::ifstream file(binaryMapPath, std::ios::binary | std::ios::ate);
+    if (!file.is_open()) {
+        LOG_ERROR(core::LogCategory::Resource, "BgfxRenderer: Failed to open map '{}'", binaryMapPath);
+        return false;
+    }
+
+    const std::streamsize size = file.tellg();
+    if (size <= 0) return false;
+
+    file.seekg(0, std::ios::beg);
+    std::vector<uint8_t> buffer(static_cast<size_t>(size));
+    file.read(reinterpret_cast<char*>(buffer.data()), size);
+
+    return LoadBinaryMapFromMemory(buffer, binaryMapPath);
+}
+
+bool BgfxRenderer::LoadBinaryMapFromMemory(std::span<const uint8_t> buffer, const std::string& mapName)
+{
+    UnloadBinaryMap();
+
+    if (buffer.size() < sizeof(core::MapHeader)) {
+        LOG_ERROR(core::LogCategory::Resource, "BgfxRenderer: Truncated map header in '{}'", mapName);
+        return false;
+    }
+
+    // 1. Read and validate MapHeader
+    std::memcpy(&mBinaryMap.header, buffer.data(), sizeof(mBinaryMap.header));
+
+    if (mBinaryMap.header.magic != core::MAP_MAGIC || mBinaryMap.header.version != core::MAP_VERSION) {
+        LOG_ERROR(core::LogCategory::Resource, "BgfxRenderer: Invalid TACM header or version in '{}'", mapName);
+        return false;
+    }
+
+    // 2. Vertex Buffer (Zero-Copy upload)
+    if (mBinaryMap.header.vertexCount > 0 && mBinaryMap.header.vertexDataOffset > 0 && mBinaryMap.header.vertexDataSize > 0) {
+        if (mBinaryMap.header.vertexDataOffset + mBinaryMap.header.vertexDataSize <= buffer.size()) {
+            const bgfx::Memory* vbMem = bgfx::copy(
+                buffer.data() + mBinaryMap.header.vertexDataOffset,
+                static_cast<uint32_t>(mBinaryMap.header.vertexDataSize)
+            );
+            mBinaryMap.vertexBuffer = bgfx::createVertexBuffer(vbMem, mMapLayout);
+            if (!bgfx::isValid(mBinaryMap.vertexBuffer)) {
+                LOG_ERROR(core::LogCategory::Render, "BgfxRenderer: Failed to create vertex buffer for map '{}'", mapName);
+                UnloadBinaryMap();
+                return false;
+            }
+        }
+    }
+
+    // 3. Index Buffer (Zero-Copy upload)
+    if (mBinaryMap.header.indexCount > 0 && mBinaryMap.header.indexDataOffset > 0 && mBinaryMap.header.indexDataSize > 0) {
+        if (mBinaryMap.header.indexDataOffset + mBinaryMap.header.indexDataSize <= buffer.size()) {
+            const bgfx::Memory* ibMem = bgfx::copy(
+                buffer.data() + mBinaryMap.header.indexDataOffset,
+                static_cast<uint32_t>(mBinaryMap.header.indexDataSize)
+            );
+            mBinaryMap.indexBuffer = bgfx::createIndexBuffer(ibMem, BGFX_BUFFER_INDEX32);
+            if (!bgfx::isValid(mBinaryMap.indexBuffer)) {
+                LOG_ERROR(core::LogCategory::Render, "BgfxRenderer: Failed to create index buffer for map '{}'", mapName);
+                UnloadBinaryMap();
+                return false;
+            }
+        }
+    }
+
+    // 4. Draw Batches
+    if (mBinaryMap.header.batchCount > 0 && mBinaryMap.header.batchDataOffset > 0) {
+        if (mBinaryMap.header.batchDataOffset + mBinaryMap.header.batchDataSize <= buffer.size()) {
+            mBinaryMap.batches.resize(mBinaryMap.header.batchCount);
+            std::memcpy(mBinaryMap.batches.data(),
+                        buffer.data() + mBinaryMap.header.batchDataOffset,
+                        static_cast<size_t>(mBinaryMap.header.batchDataSize));
+        }
+    }
+
+    // 5. Materials & Textures
+    if (mBinaryMap.header.materialCount > 0 && mBinaryMap.header.materialDataOffset > 0) {
+        if (mBinaryMap.header.materialDataOffset + mBinaryMap.header.materialDataSize <= buffer.size()) {
+            mBinaryMap.materials.resize(mBinaryMap.header.materialCount);
+            std::memcpy(mBinaryMap.materials.data(),
+                        buffer.data() + mBinaryMap.header.materialDataOffset,
+                        static_cast<size_t>(mBinaryMap.header.materialDataSize));
+
+            const std::filesystem::path mapPath(mapName.empty() ? mBinaryMap.header.mapName : mapName);
+            const std::string mapDir = mapPath.parent_path().string();
+
+            mBinaryMap.materialTextures.clear();
+            mBinaryMap.materialTextures.resize(mBinaryMap.materials.size(), mWhiteTex);
+
+            struct ParsedTextureResult {
+                const uint8_t* memPtr{nullptr};
+                uint32_t memSize{0};
+                uint16_t width{0};
+                uint16_t height{0};
+                uint8_t numMips{1};
+                uint8_t numLayers{1};
+                bgfx::TextureFormat::Enum format{bgfx::TextureFormat::Unknown};
+                std::vector<uint8_t> fallbackMem{};
+                bool success{false};
+            };
+
+            std::vector<ParsedTextureResult> parsedTextures(mBinaryMap.materials.size());
+            const auto tMatStart = std::chrono::high_resolution_clock::now();
+
+            struct TexTaskParam {
+                size_t matIdx{0};
+                const core::MaterialEntry* mat{nullptr};
+                std::string mapDir{};
+                ParsedTextureResult* outResult{nullptr};
+            };
+
+            std::vector<TexTaskParam> taskParams;
+            taskParams.reserve(mBinaryMap.materials.size());
+
+            for (size_t i = 0; i < mBinaryMap.materials.size(); ++i) {
+                if (mBinaryMap.materials[i].diffuseTexture[0] != '\0') {
+                    taskParams.push_back({ i, &mBinaryMap.materials[i], mapDir, &parsedTextures[i] });
+                }
+            }
+
+            auto parseTextureJob = [](void* userData) {
+                auto* p = static_cast<TexTaskParam*>(userData);
+                const auto& mat = *p->mat;
+                auto& res = *p->outResult;
+
+                std::string ddsPathStr = mat.diffuseTexture;
+                const size_t dotPos = ddsPathStr.rfind('.');
+                if (dotPos != std::string::npos) {
+                    ddsPathStr = ddsPathStr.substr(0, dotPos) + ".dds";
+                } else {
+                    ddsPathStr += ".dds";
+                }
+
+                const std::vector<std::string> searchPathsDds = {
+                    std::string("assets/") + ddsPathStr,
+                    std::string("assets/maps/") + ddsPathStr,
+                    p->mapDir + "/" + ddsPathStr,
+                    p->mapDir + "/textures/" + ddsPathStr,
+                    ddsPathStr
+                };
+
+                const std::vector<std::string> searchPaths = {
+                    std::string("assets/") + mat.diffuseTexture,
+                    std::string("assets/maps/") + mat.diffuseTexture,
+                    p->mapDir + "/" + mat.diffuseTexture,
+                    p->mapDir + "/textures/" + mat.diffuseTexture,
+                    mat.diffuseTexture
+                };
+
+                // 1. Fast Path: Check VirtualFileSystem for DDS (Pre-compressed BC1/BC3 with baked mips)
+                if (core::vfs::VirtualFileSystem::Get().IsMounted()) {
+                    for (const auto& path : searchPathsDds) {
+                        auto ddsSpan = core::vfs::VirtualFileSystem::Get().ReadFile(path);
+                        if (!ddsSpan.empty()) {
+                            bimg::ImageContainer container;
+                            bx::Error err;
+                            if (bimg::imageParse(container, ddsSpan.data(), static_cast<uint32_t>(ddsSpan.size()), &err)) {
+                                res.memPtr = ddsSpan.data() + container.m_offset;
+                                res.memSize = static_cast<uint32_t>(ddsSpan.size() - container.m_offset);
+                                res.width = static_cast<uint16_t>(container.m_width);
+                                res.height = static_cast<uint16_t>(container.m_height);
+                                res.numMips = container.m_numMips;
+                                res.numLayers = container.m_numLayers;
+                                res.format = static_cast<bgfx::TextureFormat::Enum>(container.m_format);
+                                res.success = true;
+                                return;
+                            }
+                        }
+                    }
+                }
+
+                // 2. Fast Path: Check Disk for DDS
+                for (const auto& path : searchPathsDds) {
+                    if (std::filesystem::exists(path)) {
+                        std::ifstream ddsFile(path, std::ios::binary | std::ios::ate);
+                        if (ddsFile.is_open()) {
+                            const std::streamsize ddsSize = ddsFile.tellg();
+                            if (ddsSize > 0) {
+                                ddsFile.seekg(0, std::ios::beg);
+                                std::vector<uint8_t> ddsBuf(static_cast<size_t>(ddsSize));
+                                ddsFile.read(reinterpret_cast<char*>(ddsBuf.data()), ddsSize);
+
+                                bimg::ImageContainer container;
+                                bx::Error err;
+                                if (bimg::imageParse(container, ddsBuf.data(), static_cast<uint32_t>(ddsBuf.size()), &err)) {
+                                    res.fallbackMem.assign(ddsBuf.begin() + container.m_offset, ddsBuf.end());
+                                    res.memPtr = res.fallbackMem.data();
+                                    res.memSize = static_cast<uint32_t>(res.fallbackMem.size());
+                                    res.width = static_cast<uint16_t>(container.m_width);
+                                    res.height = static_cast<uint16_t>(container.m_height);
+                                    res.numMips = container.m_numMips;
+                                    res.numLayers = container.m_numLayers;
+                                    res.format = static_cast<bgfx::TextureFormat::Enum>(container.m_format);
+                                    res.success = true;
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Fallback: Slow PNG/JPG Uncompressed Decode Path
+                SDL_Surface* surface = nullptr;
+                if (core::vfs::VirtualFileSystem::Get().IsMounted()) {
+                    for (const auto& path : searchPaths) {
+                        auto texSpan = core::vfs::VirtualFileSystem::Get().ReadFile(path);
+                        if (!texSpan.empty()) {
+                            SDL_IOStream* io = SDL_IOFromConstMem(texSpan.data(), texSpan.size());
+                            if (io) {
+                                surface = SDL_LoadPNG_IO(io, true);
+                                if (!surface) {
+                                    SDL_IOStream* retry = SDL_IOFromConstMem(texSpan.data(), texSpan.size());
+                                    if (retry) surface = SDL_LoadJPG_IO(retry, true);
+                                }
+                            }
+                            if (surface) break;
+                        }
+                    }
+                }
+
+                if (!surface) {
+                    for (const auto& path : searchPaths) {
+                        if (std::filesystem::exists(path)) {
+                            surface = SDL_LoadPNG(path.c_str());
+                            if (!surface) surface = SDL_LoadJPG(path.c_str());
+                            if (surface) break;
+                        }
+                    }
+                }
+
+                if (surface) {
+                    SDL_Surface* converted = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_RGBA32);
+                    SDL_DestroySurface(surface);
+                    if (converted) {
+                        const int width = converted->w;
+                        const int height = converted->h;
+                        const int maxDim = std::max(width, height);
+                        uint8_t numMips = 1;
+                        if (maxDim > 1) {
+                            numMips = static_cast<uint8_t>(1 + static_cast<int>(std::floor(std::log2(static_cast<float>(maxDim)))));
+                        }
+
+                        res.fallbackMem = GenerateMipmapsRGBA8(
+                            static_cast<const uint8_t*>(converted->pixels), width, height, numMips);
+                        res.memPtr = res.fallbackMem.data();
+                        res.memSize = static_cast<uint32_t>(res.fallbackMem.size());
+                        res.width = static_cast<uint16_t>(width);
+                        res.height = static_cast<uint16_t>(height);
+                        res.numMips = numMips;
+                        res.numLayers = 1;
+                        res.format = bgfx::TextureFormat::RGBA8;
+                        res.success = true;
+                        SDL_DestroySurface(converted);
+                    }
+                }
+            };
+
+            if (core::JobSystem::Get().IsInitialized() && taskParams.size() > 1) {
+                std::vector<core::JobHandle> jobHandles;
+                jobHandles.reserve(taskParams.size());
+                for (auto& p : taskParams) {
+                    jobHandles.push_back(core::JobSystem::Get().Submit(parseTextureJob, &p));
+                }
+                for (const auto& h : jobHandles) {
+                    core::JobSystem::Get().Wait(h);
+                }
+            } else {
+                for (auto& p : taskParams) {
+                    parseTextureJob(&p);
+                }
+            }
+
+            uint32_t loadedTexCount = 0;
+            for (size_t i = 0; i < parsedTextures.size(); ++i) {
+                const auto& res = parsedTextures[i];
+                if (res.success && res.memPtr && res.memSize > 0) {
+                    const bgfx::Memory* mem = bgfx::copy(res.memPtr, res.memSize);
+                    mBinaryMap.materialTextures[i] = bgfx::createTexture2D(
+                        res.width,
+                        res.height,
+                        res.numMips > 1,
+                        res.numLayers,
+                        res.format,
+                        BGFX_TEXTURE_NONE,
+                        mem
+                    );
+                    if (bgfx::isValid(mBinaryMap.materialTextures[i])) {
+                        loadedTexCount++;
+                    }
+                }
+            }
+
+            const double matMs = std::chrono::duration<double, std::milli>(std::chrono::high_resolution_clock::now() - tMatStart).count();
+            LOG_INFO(core::LogCategory::Resource, "[PERF-MAP] Decoded (Parallel) & uploaded {} material textures in {:.2f} ms", loadedTexCount, matMs);
+        }
+    }
+
+    // 6. Spawn Points
+    if (mBinaryMap.header.spawnPointCount > 0 && mBinaryMap.header.spawnDataOffset > 0) {
+        if (mBinaryMap.header.spawnDataOffset + mBinaryMap.header.spawnDataSize <= buffer.size()) {
+            mBinaryMap.spawnPoints.resize(mBinaryMap.header.spawnPointCount);
+            std::memcpy(mBinaryMap.spawnPoints.data(),
+                        buffer.data() + mBinaryMap.header.spawnDataOffset,
+                        static_cast<size_t>(mBinaryMap.header.spawnDataSize));
+        }
+    }
+
+    // 7. Bomb Sites
+    if (mBinaryMap.header.bombSiteCount > 0 && mBinaryMap.header.bombSiteDataOffset > 0) {
+        if (mBinaryMap.header.bombSiteDataOffset + mBinaryMap.header.bombSiteDataSize <= buffer.size()) {
+            mBinaryMap.bombSites.resize(mBinaryMap.header.bombSiteCount);
+            std::memcpy(mBinaryMap.bombSites.data(),
+                        buffer.data() + mBinaryMap.header.bombSiteDataOffset,
+                        static_cast<size_t>(mBinaryMap.header.bombSiteDataSize));
+        }
+    }
+
+    mBinaryMap.isLoaded = true;
+    LOG_INFO(core::LogCategory::Resource,
+             "BgfxRenderer: Successfully ingested map '{}' ({} verts, {} indices, {} batches, {} materials)",
+             mBinaryMap.header.mapName, mBinaryMap.header.vertexCount, mBinaryMap.header.indexCount,
+             mBinaryMap.batches.size(), mBinaryMap.materials.size());
+
+    return true;
+}
+
+void BgfxRenderer::UnloadBinaryMap() noexcept
+{
+    if (bgfx::isValid(mBinaryMap.vertexBuffer)) {
+        bgfx::destroy(mBinaryMap.vertexBuffer);
+        mBinaryMap.vertexBuffer = BGFX_INVALID_HANDLE;
+    }
+
+    if (bgfx::isValid(mBinaryMap.indexBuffer)) {
+        bgfx::destroy(mBinaryMap.indexBuffer);
+        mBinaryMap.indexBuffer = BGFX_INVALID_HANDLE;
+    }
+
+    std::unordered_set<uint16_t> destroyedTextures;
+    for (auto& tex : mBinaryMap.materialTextures) {
+        if (bgfx::isValid(tex) && tex.idx != mWhiteTex.idx) {
+            if (destroyedTextures.insert(tex.idx).second) {
+                bgfx::destroy(tex);
+            }
+        }
+    }
+    mBinaryMap.materialTextures.clear();
+    mBinaryMap.batches.clear();
+    mBinaryMap.materials.clear();
+    mBinaryMap.spawnPoints.clear();
+    mBinaryMap.bombSites.clear();
+    mBinaryMap.isLoaded = false;
+}
+
+void BgfxRenderer::DrawBinaryMap(const float* worldMtx)
+{
+    if (!mBinaryMap.isLoaded || !bgfx::isValid(mBinaryMap.vertexBuffer) ||
+        !bgfx::isValid(mBinaryMap.indexBuffer) || !bgfx::isValid(mProgram)) {
+        return;
+    }
+
+    static constexpr float identityMtx[16] = {
+        1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        0.0f, 0.0f, 0.0f, 1.0f
+    };
+    const float* transform = worldMtx ? worldMtx : identityMtx;
+
+    const float light[4] = {mDirLight.direction.x, mDirLight.direction.y, mDirLight.direction.z, mDirLight.intensity};
+    const float color[4] = {mDirLight.color.x, mDirLight.color.y, mDirLight.color.z, mDirLight.specular};
+    uint64_t cullFlag = 0;
+    if (mCullMode == 1) cullFlag = BGFX_STATE_CULL_CCW;
+    else if (mCullMode == 2) cullFlag = BGFX_STATE_CULL_CW;
+
+    const uint64_t baseState = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z |
+                               BGFX_STATE_DEPTH_TEST_LESS | cullFlag | BGFX_STATE_MSAA;
+
+    const uint32_t samplerFlags = GetSamplerFlags();
+
+    for (const auto& batch : mBinaryMap.batches) {
+        if (!mFrustum.IntersectsAABB(batch.minBounds, batch.maxBounds)) {
+            continue;
+        }
+
+        bgfx::setTransform(transform);
+        bgfx::setVertexBuffer(0, mBinaryMap.vertexBuffer);
+        bgfx::setIndexBuffer(mBinaryMap.indexBuffer, batch.startIndex, batch.indexCount);
+
+        bgfx::TextureHandle tex = mWhiteTex;
+        bool hasAlpha = false;
+        if (batch.materialIndex < mBinaryMap.materialTextures.size()) {
+            tex = mBinaryMap.materialTextures[batch.materialIndex];
+        }
+        if (batch.materialIndex < mBinaryMap.materials.size()) {
+            hasAlpha = (mBinaryMap.materials[batch.materialIndex].hasAlpha != 0);
+        }
+
+        bgfx::setTexture(0, uSampler, tex, samplerFlags);
+        bgfx::setUniform(uLightDir, light);
+        bgfx::setUniform(uLightColor, color);
+
+        bgfx::setState(hasAlpha ? (baseState | BGFX_STATE_BLEND_ALPHA) : baseState);
+        bgfx::submit(VIEW_MAIN, mMapProgram);
+    }
+}
+
 void BgfxRenderer::Shutdown()
 {
+    UnloadBinaryMap();
+
     for (GpuModel& m : mModels)
         for (GpuSubmesh& s : m.submeshes) {
             bgfx::destroy(s.vb);
@@ -635,6 +1099,7 @@ void BgfxRenderer::Shutdown()
     if (bgfx::isValid(uSampler))     bgfx::destroy(uSampler);
     if (bgfx::isValid(uLightDir))    bgfx::destroy(uLightDir);
     if (bgfx::isValid(uLightColor))  bgfx::destroy(uLightColor);
+    if (bgfx::isValid(mMapProgram) && mMapProgram.idx != mProgram.idx) bgfx::destroy(mMapProgram);
     if (bgfx::isValid(mProgram))     bgfx::destroy(mProgram);
     if (bgfx::isValid(mLineProgram)) bgfx::destroy(mLineProgram);
     bgfx::shutdown();

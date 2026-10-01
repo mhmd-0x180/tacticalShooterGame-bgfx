@@ -1,6 +1,5 @@
 #pragma once
 
-#include "core/ResourceHandle.hpp"
 #include "simulation/SimulationTypes.hpp"
 
 #include <cstdint>
@@ -84,12 +83,6 @@ struct PickupComponent {
     bool     isActive{true};
 };
 
-/// Static environment mesh & texture renderable markers
-struct StaticPropComponent {
-    ResourceHandle meshHandle{};
-    ResourceHandle textureHandle{};
-};
-
 /// Interactive map door
 struct DoorComponent {
     float    openAngle{90.0f};
@@ -128,13 +121,8 @@ struct ComponentTrait<PickupComponent> {
 };
 
 template <>
-struct ComponentTrait<StaticPropComponent> {
-    static constexpr size_t Index = 4;
-};
-
-template <>
 struct ComponentTrait<DoorComponent> {
-    static constexpr size_t Index = 5;
+    static constexpr size_t Index = 4;
 };
 
 // -----------------------------------------------------------------------------
@@ -274,7 +262,6 @@ private:
         else if constexpr (std::is_same_v<T, SpawnPointComponent>) return m_spawnPoints;
         else if constexpr (std::is_same_v<T, TriggerVolumeComponent>) return m_triggerVolumes;
         else if constexpr (std::is_same_v<T, PickupComponent>) return m_pickups;
-        else if constexpr (std::is_same_v<T, StaticPropComponent>) return m_staticProps;
         else if constexpr (std::is_same_v<T, DoorComponent>) return m_doors;
     }
 
@@ -284,7 +271,6 @@ private:
         else if constexpr (std::is_same_v<T, SpawnPointComponent>) return m_spawnPoints;
         else if constexpr (std::is_same_v<T, TriggerVolumeComponent>) return m_triggerVolumes;
         else if constexpr (std::is_same_v<T, PickupComponent>) return m_pickups;
-        else if constexpr (std::is_same_v<T, StaticPropComponent>) return m_staticProps;
         else if constexpr (std::is_same_v<T, DoorComponent>) return m_doors;
     }
 
@@ -304,7 +290,6 @@ private:
     std::array<SpawnPointComponent, MAX_ENTITIES>    m_spawnPoints{};
     std::array<TriggerVolumeComponent, MAX_ENTITIES> m_triggerVolumes{};
     std::array<PickupComponent, MAX_ENTITIES>        m_pickups{};
-    std::array<StaticPropComponent, MAX_ENTITIES>    m_staticProps{};
     std::array<DoorComponent, MAX_ENTITIES>          m_doors{};
 };
 

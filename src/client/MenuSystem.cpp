@@ -140,19 +140,10 @@ MenuSystem::~MenuSystem() noexcept {
 Rml::ElementDocument* MenuSystem::LoadDocumentWithFallbacks(const std::string& relPath) noexcept {
     if (!m_context) return nullptr;
 
-    const std::string searchPaths[] = {
-        relPath,
-        "bin/" + relPath,
-        "../" + relPath,
-        "../../" + relPath
-    };
-
-    for (const auto& path : searchPaths) {
-        Rml::ElementDocument* doc = m_context->LoadDocument(path);
-        if (doc) {
-            LOG_INFO(core::LogCategory::Render, "[MenuSystem] Loaded RML document: {}", path);
-            return doc;
-        }
+    Rml::ElementDocument* doc = m_context->LoadDocument(relPath);
+    if (doc) {
+        LOG_INFO(core::LogCategory::Render, "[MenuSystem] Loaded RML document: {}", relPath);
+        return doc;
     }
 
     LOG_ERROR(core::LogCategory::Render, "[MenuSystem] Failed to find or load document: {}", relPath);
@@ -293,14 +284,14 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
     m_dataModelHandle = constructor.GetModelHandle();
 
     // 2. Load the Settings shell document
-    m_shellDoc = LoadDocumentWithFallbacks("assets/ui/menu_shell.rml");
+    m_shellDoc = LoadDocumentWithFallbacks("ui/menu_shell.rml");
     if (!m_shellDoc) {
         LOG_ERROR(core::LogCategory::Render, "[MenuSystem] Critical: Failed to load menu_shell.rml.");
         return false;
     }
 
     // 3. Load standalone Buy Menu document
-    m_buyDoc = LoadDocumentWithFallbacks("assets/ui/buy_menu.rml");
+    m_buyDoc = LoadDocumentWithFallbacks("ui/buy_menu.rml");
     if (!m_buyDoc) {
         LOG_WARN(core::LogCategory::Render, "[MenuSystem] Failed to load buy_menu.rml.");
     } else {
@@ -309,12 +300,12 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
 
     // 4. Load all 6 settings tab partial documents once at initialization
     const std::pair<std::string, std::string> tabDescriptors[] = {
-        {"video",     "assets/ui/menu_video.rml"},
-        {"audio",     "assets/ui/menu_audio.rml"},
-        {"controls",  "assets/ui/menu_controls.rml"},
-        {"crosshair", "assets/ui/menu_crosshair.rml"},
-        {"debug",     "assets/ui/menu_debug.rml"},
-        {"general",   "assets/ui/menu_general.rml"}
+        {"video",     "ui/menu_video.rml"},
+        {"audio",     "ui/menu_audio.rml"},
+        {"controls",  "ui/menu_controls.rml"},
+        {"crosshair", "ui/menu_crosshair.rml"},
+        {"debug",     "ui/menu_debug.rml"},
+        {"general",   "ui/menu_general.rml"}
     };
 
     for (const auto& [name, path] : tabDescriptors) {

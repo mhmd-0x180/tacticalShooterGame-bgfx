@@ -16,6 +16,12 @@ namespace JPH {
 
 namespace simulation {
 
+namespace Layers {
+    inline constexpr uint16_t NON_MOVING = 0; // Static map geometry
+    inline constexpr uint16_t MOVING     = 1; // Dynamic characters / hitboxes
+    inline constexpr uint16_t NUM_LAYERS = 2;
+}
+
 // -----------------------------------------------------------------------------
 // Query Hit Result Structures
 // -----------------------------------------------------------------------------
@@ -62,6 +68,12 @@ public:
         const uint32_t* indices,
         size_t indexCount
     ) noexcept;
+
+    /// Loads a pre-cooked JPH::Shape directly into the physics world (zero mesh bake time).
+    void LoadStaticShape(const JPH::Shape* shape) noexcept;
+
+    /// Direct access to underlying JPH::PhysicsSystem
+    [[nodiscard]] JPH::PhysicsSystem* GetPhysicsSystem() noexcept;
 
     /// Read-only accessors for currently loaded static level collision geometry (for debug wireframe rendering)
     [[nodiscard]] const float* GetStaticVertices() const noexcept;

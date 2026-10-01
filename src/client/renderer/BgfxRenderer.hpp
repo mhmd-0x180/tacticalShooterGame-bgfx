@@ -19,6 +19,9 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <span>
+
+#include "core/MapFormat.hpp"
 
 struct SDL_Window;
 
@@ -57,10 +60,36 @@ public:
     [[nodiscard]] bool IsMipmapsEnabled() const noexcept { return mMipmapsEnabled; }
     void ToggleCull();
     [[nodiscard]] const char* GetCullModeStr() const noexcept;
+    [[nodiscard]] uint32_t GetSamplerFlags() const noexcept;
 
-    // Uploads a core::LoadedModel (map or prop) as GPU buffers. Returns a handle
-    // used to submit it later. Call once per model at load time, not per frame.
+    // Uploads a core::LoadedModel (props/characters/weapons) as GPU buffers.
     uint32_t UploadModel(const core::LoadedModel& model);
+
+    // Binary TACM Map Support
+    struct BinaryMapData {
+        core::MapHeader                   header{};
+        bgfx::VertexBufferHandle          vertexBuffer{BGFX_INVALID_HANDLE};
+        bgfx::IndexBufferHandle           indexBuffer{BGFX_INVALID_HANDLE};
+        std::vector<core::DrawBatch>      batches{};
+        std::vector<core::MaterialEntry>  materials{};
+        std::vector<bgfx::TextureHandle>  materialTextures{};
+        std::vector<core::SpawnPoint>     spawnPoints{};
+        std::vector<core::BombSiteVolume> bombSites{};
+        bool                              isLoaded{false};
+    };
+
+    /// Ingests cooked TACM binary map (.bin) directly into GPU buffers from disk or memory.
+    bool LoadBinaryMap(const std::string& binaryMapPath);
+    bool LoadBinaryMapFromMemory(std::span<const uint8_t> buffer, const std::string& mapName = "");
+
+    /// Unloads active binary map resources.
+    void UnloadBinaryMap() noexcept;
+
+    /// Renders active binary map batches using camera view frustum culling.
+    void DrawBinaryMap(const float* worldMtx4x4 = nullptr);
+
+    [[nodiscard]] bool HasBinaryMap() const noexcept { return mBinaryMap.isLoaded; }
+    [[nodiscard]] const BinaryMapData& GetBinaryMap() const noexcept { return mBinaryMap; }
 
     void SetDirLight(const DirectionalLight& light) { mDirLight = light; }
     void SetPointLights(std::vector<PointLight> lights) { mPointLights = std::move(lights); }
@@ -111,6 +140,7 @@ public:
 
         void Extract(const float* viewProjMtx) noexcept;
         [[nodiscard]] bool IntersectsAABB(const AABB& aabb, const float* worldMtx) const noexcept;
+        [[nodiscard]] bool IntersectsAABB(const float minBounds[3], const float maxBounds[3]) const noexcept;
     };
 
 private:
@@ -134,15 +164,16 @@ private:
     int  mCullMode = 2; // 0 = None, 1 = CCW, 2 = CW (default)
     Frustum mFrustum{};
     bgfx::VertexLayout  mLayout;
+    bgfx::VertexLayout  mMapLayout;
     bgfx::ProgramHandle mProgram      = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle mMapProgram   = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle mLineProgram  = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle uSampler      = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle uLightDir     = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle uLightColor   = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle mWhiteTex     = BGFX_INVALID_HANDLE;
 
-    [[nodiscard]] uint32_t GetSamplerFlags() const noexcept;
-
+    BinaryMapData           mBinaryMap{};
     std::vector<GpuModel>   mModels;
     std::vector<DebugLine>  mLines;
     DirectionalLight        mDirLight;

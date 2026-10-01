@@ -342,6 +342,31 @@ bool AudioSystem::LoadSoundFromFile(SoundId id, const std::string& filepath) noe
     return true;
 }
 
+bool AudioSystem::LoadSoundFromMemory(SoundId id, const void* data, size_t size, const std::string& debugName) noexcept {
+    if (!data || size == 0) return false;
+    ma_decoder_config decoderConfig = ma_decoder_config_init(ma_format_f32, 1, DEFAULT_SAMPLE_RATE);
+    ma_uint64 totalFrameCount = 0;
+    void* pSampleData = nullptr;
+
+    const ma_result result = ma_decode_memory(data, size, &decoderConfig, &totalFrameCount, &pSampleData);
+    if (result != MA_SUCCESS || !pSampleData || totalFrameCount == 0) {
+        LOG_WARN(::core::LogCategory::Resource, "AudioSystem: Failed to decode sound memory buffer '{}' (result: {})", debugName, static_cast<int>(result));
+        return false;
+    }
+
+    RegisterPreDecodedSound(
+        id,
+        static_cast<const float*>(pSampleData),
+        static_cast<uint32_t>(totalFrameCount),
+        1,
+        DEFAULT_SAMPLE_RATE
+    );
+
+    ma_free(pSampleData, nullptr);
+    LOG_INFO(::core::LogCategory::Resource, "AudioSystem: Successfully loaded & decoded '{}' ({} frames, 48kHz mono)", debugName, totalFrameCount);
+    return true;
+}
+
 void AudioSystem::LoadSoundAsync(SoundId id, const std::string& filepath) noexcept {
     struct AudioLoadJobData {
         SoundId soundId;
@@ -358,6 +383,23 @@ void AudioSystem::LoadSoundAsync(SoundId id, const std::string& filepath) noexce
     };
 
     ::core::JobSystem::Get().Submit(decodeJob, &jobData, sizeof(jobData));
+}
+
+void AudioSystem::LoadSoundFromMemoryAsync(SoundId id, std::vector<uint8_t> data, const std::string& debugName) noexcept {
+    struct MemJobPayload {
+        SoundId id;
+        std::string debugName;
+        std::vector<uint8_t> data;
+    };
+    auto* payload = new MemJobPayload{id, debugName, std::move(data)};
+
+    auto decodeJob = [](void* userData) {
+        auto* p = static_cast<MemJobPayload*>(userData);
+        AudioSystem::Get().LoadSoundFromMemory(p->id, p->data.data(), p->data.size(), p->debugName);
+        delete p;
+    };
+
+    ::core::JobSystem::Get().Submit(decodeJob, payload);
 }
 
 // -----------------------------------------------------------------------------

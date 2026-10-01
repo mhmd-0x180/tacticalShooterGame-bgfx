@@ -99,8 +99,14 @@ public:
     /// Loads & decodes an audio file (MP3, WAV, FLAC) synchronously.
     bool LoadSoundFromFile(SoundId id, const std::string& filepath) noexcept;
 
+    /// Loads & decodes audio data from memory buffer synchronously.
+    bool LoadSoundFromMemory(SoundId id, const void* data, size_t size, const std::string& debugName = "") noexcept;
+
     /// Asynchronously loads & decodes a sound file using the Job System (Core 3..N).
     void LoadSoundAsync(SoundId id, const std::string& filepath) noexcept;
+
+    /// Asynchronously loads & decodes sound data from memory buffer.
+    void LoadSoundFromMemoryAsync(SoundId id, std::vector<uint8_t> data, const std::string& debugName = "") noexcept;
 
     // -------------------------------------------------------------------------
     // Gameplay / Sim Thread Enqueue APIs (Lock-Free SPSC Ring Buffer, Zero Alloc)

@@ -13,24 +13,11 @@ bool HudOverlay::Init(Rml::Context* sharedContext, const std::string& rmlPath) n
     if (!sharedContext) return false;
     m_context = sharedContext;
 
-    // Search search paths for hud.rml
-    const std::string searchPaths[] = {
-        rmlPath,
-        "bin/" + rmlPath,
-        "../" + rmlPath,
-        "../../" + rmlPath,
-    };
-
-    for (const auto& path : searchPaths) {
-        m_document = sharedContext->LoadDocument(path);
-        if (m_document) {
-            LOG_INFO(core::LogCategory::Render, "[HudOverlay] Loaded HUD document: {}", path);
-            break;
-        }
-    }
-
-    if (!m_document) {
-        LOG_ERROR(core::LogCategory::Render, "[HudOverlay] Failed to load hud.rml from search paths.");
+    m_document = sharedContext->LoadDocument(rmlPath);
+    if (m_document) {
+        LOG_INFO(core::LogCategory::Render, "[HudOverlay] Loaded HUD document: {}", rmlPath);
+    } else {
+        LOG_ERROR(core::LogCategory::Render, "[HudOverlay] Failed to load HUD document: {}", rmlPath);
         return false;
     }
 

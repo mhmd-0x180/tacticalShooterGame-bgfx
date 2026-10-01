@@ -5,6 +5,8 @@
 #include "core/ConsoleVariables.hpp"
 #include "audio/AudioSystem.hpp"
 #include "server/LagCompensator.hpp"
+#include "server/ServerMapLoader.hpp"
+#include "core/vfs/VirtualFileSystem.hpp"
 
 #include <iostream>
 #include <algorithm>
@@ -87,15 +89,138 @@ ClientApp::~ClientApp() noexcept {
 }
 
 bool ClientApp::Initialize(const char* title, int width, int height, const char* backend) noexcept {
+    const auto tInitStart = std::chrono::high_resolution_clock::now();
+    auto tPhase = tInitStart;
+
+    auto LogPhase = [&](const char* phaseName) {
+        const auto now = std::chrono::high_resolution_clock::now();
+        const double phaseMs = std::chrono::duration<double, std::milli>(now - tPhase).count();
+        const double totalMs = std::chrono::duration<double, std::milli>(now - tInitStart).count();
+        tPhase = now;
+        LOG_INFO(core::LogCategory::General, "[PERF-INIT] {:<32} : {:>8.2f} ms  (Total: {:>8.2f} ms)", phaseName, phaseMs, totalMs);
+    };
+
     m_isShutdown   = false;
     m_windowWidth  = width;
     m_windowHeight = height;
 
-    // 1. Load Persisted User Configuration (config.cfg) & Autoexec
+    // 1. Load Persisted User Configuration (config.cfg) & Autoexec (supports config/ folder)
+    core::LoadConfigFile("config/config.cfg");
+    core::LoadConfigFile("config/autoexec.cfg");
     core::LoadConfigFile("config.cfg");
     core::LoadConfigFile("autoexec.cfg");
+    LogPhase("Load Config Files");
 
-    // 2. Initialize SDL3 Window
+    // Mount all asset archives from paks/ container directory (or standalone .pak fallback)
+    const std::string pakDirs[] = {
+        "paks",
+        "bin/paks",
+        "build/bin/paks",
+        "../paks",
+        "../bin/paks",
+        "../../paks",
+        "../../bin/paks"
+    };
+    for (const auto& dir : pakDirs) {
+        if (std::filesystem::exists(dir) && std::filesystem::is_directory(dir)) {
+            core::vfs::VirtualFileSystem::Get().MountDirectory(dir);
+            break;
+        }
+    }
+
+    // Fallback: Check individual data.pak / base.pak if paks/ directory is not used
+    if (!core::vfs::VirtualFileSystem::Get().IsMounted()) {
+        const std::string pakCandidates[] = {
+            "data.pak",
+            "base.pak",
+            "bin/data.pak",
+            "bin/base.pak",
+            "build/bin/data.pak",
+            "build/bin/base.pak",
+            "../data.pak",
+            "../bin/data.pak",
+            "../../data.pak",
+            "../../bin/data.pak"
+        };
+        for (const auto& pak : pakCandidates) {
+            if (std::filesystem::exists(pak)) {
+                core::vfs::VirtualFileSystem::Get().Mount(pak);
+                break;
+            }
+        }
+    }
+    // 1. Initialize multi-threaded Job System early to accelerate background decoding & asset loading
+    core::JobSystem::Get().Initialize();
+    LogPhase("Job System Init");
+
+    // Pre-dispatch all weapon models and character models to worker threads IMMEDIATELY
+    struct WeaponLoadTask {
+        uint32_t weaponId{0};
+        std::string vfsPath{};
+        std::string name{};
+        core::LoadedModel loadedModel{};
+        bool success{false};
+    };
+
+    std::vector<WeaponLoadTask> weaponTasks = {
+        { simulation::WeaponId::M4A1,        "models/guns/vandal.tmdl",       "M4A1 Tactical", {}, false },
+        { simulation::WeaponId::AK12,        "models/guns/ak12.tmdl",         "AK-12 Tactical", {}, false },
+        { simulation::WeaponId::DesertEagle, "models/guns/desert-eagle.tmdl", "Desert Eagle",   {}, false },
+        { simulation::WeaponId::Korth,       "models/guns/korth.tmdl",        "Korth Revolver", {}, false }
+    };
+
+    std::vector<core::JobHandle> asyncJobHandles;
+    for (auto& task : weaponTasks) {
+        auto parseJob = [](void* userData) {
+            auto* t = static_cast<WeaponLoadTask*>(userData);
+            if (core::vfs::VirtualFileSystem::Get().IsMounted()) {
+                auto mem = core::vfs::VirtualFileSystem::Get().ReadFile(t->vfsPath);
+                if (!mem.empty()) {
+                    t->success = core::LoadModelFromBinaryMemory(mem, t->loadedModel);
+                }
+            }
+        };
+        asyncJobHandles.push_back(core::JobSystem::Get().Submit(parseJob, &task));
+    }
+
+    struct CharTaskData {
+        core::CharacterRenderModel renderModel;
+        core::CharacterMeshSet meshSet;
+        bool bodySuccess{false};
+        bool headSuccess{false};
+        bool meshSetSuccess{false};
+    } charTaskData;
+
+    auto parseRenderModelJob = [](void* userData) {
+        auto* d = static_cast<CharTaskData*>(userData);
+        if (core::vfs::VirtualFileSystem::Get().IsMounted()) {
+            auto bodyMem = core::vfs::VirtualFileSystem::Get().ReadFile("models/characters/character_body.tmdl");
+            if (!bodyMem.empty()) {
+                d->bodySuccess = core::LoadModelFromBinaryMemory(bodyMem, d->renderModel.bodyModel);
+            }
+
+            auto headMem = core::vfs::VirtualFileSystem::Get().ReadFile("models/characters/character_head.tmdl");
+            if (!headMem.empty()) {
+                d->headSuccess = core::LoadModelFromBinaryMemory(headMem, d->renderModel.headModel);
+                d->renderModel.hasSeparateHead = d->headSuccess;
+            }
+        }
+    };
+
+    auto parseHitboxMeshJob = [](void* userData) {
+        auto* d = static_cast<CharTaskData*>(userData);
+        if (core::vfs::VirtualFileSystem::Get().IsMounted()) {
+            auto hitMem = core::vfs::VirtualFileSystem::Get().ReadFile("models/characters/character.thit");
+            if (!hitMem.empty()) {
+                d->meshSetSuccess = core::LoadCharacterMeshesFromBinaryMemory(hitMem, d->meshSet);
+            }
+        }
+    };
+
+    asyncJobHandles.push_back(core::JobSystem::Get().Submit(parseRenderModelJob, &charTaskData));
+    asyncJobHandles.push_back(core::JobSystem::Get().Submit(parseHitboxMeshJob, &charTaskData));
+
+    // 2. Initialize SDL3 Window (Runs while workers are already decoding models in background)
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
         std::cerr << "[ClientApp] SDL_Init failed: " << SDL_GetError() << std::endl;
         return false;
@@ -113,6 +238,7 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
 
     // Enable high-rate raw mouse input
     SDL_SetWindowRelativeMouseMode(m_window, true);
+    LogPhase("SDL3 Window Creation");
 
     // Determine graphics API (dx11, dx12, vulkan)
     std::string apiStr = backend ? std::string(backend) : std::string(core::r_api.GetStringView());
@@ -127,7 +253,7 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
         bgfxBackend = bgfx::RendererType::Direct3D11;
     }
 
-    // 2. Initialize bgfx Renderer Subsystem
+    // 3. Initialize bgfx Renderer Subsystem
     if (!m_bgfxRenderer.Init(m_window, width, height, bgfxBackend)) {
         std::cerr << "[ClientApp] Failed to initialize bgfx renderer with backend " << apiStr << "! Falling back to Direct3D 11..." << std::endl;
         if (bgfxBackend != bgfx::RendererType::Direct3D11) {
@@ -139,21 +265,24 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
             return false;
         }
     }
+    LogPhase("BgfxRenderer::Init");
 
-    // 3. Initialize Deterministic Jolt Physics World
+    // 4. Initialize Deterministic Jolt Physics World
     if (!m_collisionWorld.Initialize()) {
         std::cerr << "[ClientApp] Failed to initialize Jolt collision world!" << std::endl;
         return false;
     }
+    LogPhase("Jolt Physics Init");
 
-    // 4. Initialize Local Weapon Feedback Subsystem
+    // 5. Initialize Local Weapon Feedback Subsystem
     m_weaponFeedback.SetBgfxRenderer(&m_bgfxRenderer);
     m_weaponFeedback.SetHudOverlay(&m_hudOverlay);
     m_weaponFeedback.SetCollisionWorld(&m_collisionWorld);
     m_weaponFeedback.SetRemoteEntityManager(&m_networkClient.GetRemoteEntityManager());
     m_weaponFeedback.Initialize(simulation::CreateInitialWeaponState(m_currentWeapon));
+    LogPhase("Weapon Feedback Init");
 
-    // 5. Initialize Real-Time Audio Subsystem (Core 2) & Apply Persisted Volume Mixers
+    // 6. Initialize Real-Time Audio Subsystem (Core 2) & Apply Persisted Volume Mixers
     audio::AudioSystem::Get().Initialize();
     audio::AudioSystem::Get().SetMasterVolume(core::volume_master.GetFloat());
     audio::AudioSystem::Get().SetCategoryVolume(audio::AudioCategory::SFX, core::volume_sfx.GetFloat());
@@ -164,41 +293,30 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
 
     m_availableSounds.clear();
 
-    const std::string audioFolderCandidates[] = {
-        "assets/audio/sfx",
-        "bin/assets/audio/sfx",
-        "../assets/audio/sfx",
-        "../../assets/audio/sfx",
-        "../../../assets/audio/sfx"
+    // Ingest all audio assets from VFS data.pak
+    struct SfxEntry {
+        audio::SoundId id;
+        const char* name;
+        const char* vfsPath;
+    };
+    const SfxEntry sfxList[] = {
+        { audio::SoundId::Gunshot22LR,    "22LR Single",   "audio/sfx/22LR Single MP3.mp3" },
+        { audio::SoundId::Gunshot556,     "5.56mm Single", "audio/sfx/556 Single MP3.mp3" },
+        { audio::SoundId::Gunshot762x39,  "7.62x39 Single","audio/sfx/762x39 Single MP3.mp3" },
+        { audio::SoundId::Gunshot762x54r, "7.62x54r Single","audio/sfx/762x54r Single MP3.mp3" },
+        { audio::SoundId::WeaponAK12Fire, "AK-47 Burst 1", "audio/sfx/ak_47_variation_1.mp3" },
+        { audio::SoundId::WeaponM4A1Fire, "AK-47 Burst 2", "audio/sfx/ak_47_variation_2.mp3" },
+        { audio::SoundId::BulletImpactBody, "AK-47 Burst 3", "audio/sfx/ak_47_variation_3.mp3" },
+        { audio::SoundId::UiClick,        "Silenced",      "audio/sfx/silenced.mp3" }
     };
 
-    std::string sfxDir = "";
-    for (const auto& candidate : audioFolderCandidates) {
-        if (std::filesystem::exists(candidate) && std::filesystem::is_directory(candidate)) {
-            sfxDir = candidate;
-            break;
-        }
-    }
-
-    if (!sfxDir.empty()) {
-        uint32_t soundIdCounter = static_cast<uint32_t>(audio::SoundId::Gunshot22LR);
-        for (const auto& entry : std::filesystem::directory_iterator(sfxDir)) {
-            if (!entry.is_regular_file()) continue;
-
-            const auto ext = entry.path().extension().string();
-            // Accept .wav, .mp3, .flac
-            if (ext == ".wav" || ext == ".WAV" || ext == ".mp3" || ext == ".MP3" || ext == ".flac" || ext == ".FLAC") {
-                const std::string filePath = entry.path().string();
-                const std::string stemName = entry.path().stem().string();
-                const audio::SoundId dynamicId = static_cast<audio::SoundId>(soundIdCounter++);
-
-                if (audio::AudioSystem::Get().LoadSoundFromFile(dynamicId, filePath)) {
-                    // Allocate persistent display name string
-                    static std::vector<std::string> s_soundNames;
-                    s_soundNames.push_back(stemName);
-                    m_availableSounds.push_back({ dynamicId, s_soundNames.back().c_str() });
-                    LOG_INFO(core::LogCategory::Resource, "ClientApp: Loaded SFX sound '{}'", filePath);
-                }
+    for (const auto& sfx : sfxList) {
+        m_availableSounds.push_back({ sfx.id, sfx.name });
+        if (core::vfs::VirtualFileSystem::Get().IsMounted()) {
+            auto mem = core::vfs::VirtualFileSystem::Get().ReadFile(sfx.vfsPath);
+            if (!mem.empty()) {
+                std::vector<uint8_t> memCopy(mem.begin(), mem.end());
+                audio::AudioSystem::Get().LoadSoundFromMemoryAsync(sfx.id, std::move(memCopy), sfx.vfsPath);
             }
         }
     }
@@ -207,129 +325,118 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
         m_selectedSoundIndex = 0;
         m_weaponFeedback.SetCustomFireSound(m_availableSounds[m_selectedSoundIndex].id);
     }
+    LogPhase("Audio Subsystem Init");
 
-    // 6. Load Map & Geometry Assets via GltfLoader
-    auto resolveAssetPath = [](const std::string& filename) -> std::string {
-        const std::string searchPaths[] = {
-            "assets/maps/" + filename,
-            "bin/assets/maps/" + filename,
-            "../assets/maps/" + filename,
-            "../../assets/maps/" + filename,
-            "assets/models/" + filename,
-            "bin/assets/models/" + filename,
-            "../assets/models/" + filename,
-            "../../assets/models/" + filename,
-            filename
-        };
-        for (const auto& sp : searchPaths) {
-            if (std::filesystem::exists(sp)) {
-                return sp;
-            }
+    // 7. Map Ingestion (Strictly from memory-mapped data.pak)
+    bool mapLoaded = false;
+    std::span<const uint8_t> mapMemory{};
+    if (core::vfs::VirtualFileSystem::Get().IsMounted()) {
+        mapMemory = core::vfs::VirtualFileSystem::Get().ReadFile("maps/new_dust2.bin");
+        if (mapMemory.empty()) {
+            mapMemory = core::vfs::VirtualFileSystem::Get().ReadFile("new_dust2.bin");
         }
-        return "";
-    };
-
-    std::string mapPath = resolveAssetPath("new_dust2.glb");
-    if (!mapPath.empty()) {
-        core::LoadedModel mapModel;
-        if (core::LoadGlb(mapPath, mapModel)) {
-            m_mapModelHandle = m_bgfxRenderer.UploadModel(mapModel);
-
-            // Feed collision triangle soup directly into Jolt static mesh builder
-            if (!mapModel.colPositions.empty() && !mapModel.colIndices.empty()) {
-                m_collisionWorld.LoadStaticMesh(
-                    mapModel.colPositions.data(),
-                    mapModel.colPositions.size() / 3,
-                    mapModel.colIndices.data(),
-                    mapModel.colIndices.size()
-                );
-            }
-
-            const float spanX = mapModel.boundsMax[0] - mapModel.boundsMin[0];
-            const float spanY = mapModel.boundsMax[1] - mapModel.boundsMin[1];
-            const float spanZ = mapModel.boundsMax[2] - mapModel.boundsMin[2];
-            m_mapCenter = simulation::Vec3{
-                (mapModel.boundsMin[0] + mapModel.boundsMax[0]) * 0.5f,
-                (mapModel.boundsMin[1] + mapModel.boundsMax[1]) * 0.5f,
-                mapModel.boundsMin[2] + spanZ * 0.4f
-            };
-            m_mapHalfSpanY = spanY * 0.5f;
-            m_hasMapCenter = true;
-
-            if (mapModel.hasSpawn) {
-                m_currentState.position = simulation::Vec3{
-                    mapModel.spawn[0],
-                    mapModel.spawn[1],
-                    mapModel.spawn[2] + simulation::KinematicConfig::STAND_HALF_H + 0.5f
-                };
-            } else {
-                m_currentState.position = simulation::Vec3{
-                    m_mapCenter.x,
-                    m_mapCenter.y,
-                    mapModel.boundsMin[2] + spanZ * 0.2f + simulation::KinematicConfig::STAND_HALF_H + 0.5f
-                };
-            }
-
-            // Raycast downward to snap accurately to floor if geometry exists below spawn point
-            simulation::RaycastHit spawnHit{};
-            if (m_collisionWorld.Raycast(
-                simulation::Vec3{m_currentState.position.x, m_currentState.position.y, m_currentState.position.z + 10.0f},
-                simulation::Vec3{0.0f, 0.0f, -1.0f},
-                50.0f,
-                spawnHit
-            )) {
-                m_currentState.position.z = spawnHit.hitPoint.z + simulation::KinematicConfig::STAND_HALF_H + 0.05f;
-            }
-
-            m_previousState = m_currentState;
-
-            LOG_INFO(
-                core::LogCategory::Resource,
-                "ClientApp: Loaded map '{}' (bounds: {:.1f}x{:.1f}x{:.1f}m, collision tris: {})",
-                mapPath, spanX, spanY, spanZ, mapModel.colIndices.size() / 3
-            );
-        }
-    } else {
-        LOG_WARN(core::LogCategory::Resource, "ClientApp: Map file 'new_dust2.glb' not found");
     }
 
-    // 6b. Load All First-Person Weapon Models (vandal.glb / m4a1.glb, ak12.glb, desert-eagle.glb, korth.glb)
-    const struct WeaponModelEntry {
-        uint32_t weaponId;
-        const char* filename;
-        const char* name;
-    } weaponModelEntries[] = {
-        { simulation::WeaponId::M4A1,        "vandal.glb",       "M4A1 Tactical" },
-        { simulation::WeaponId::AK12,        "ak12.glb",         "AK-12 Tactical" },
-        { simulation::WeaponId::DesertEagle, "desert-eagle.glb", "Desert Eagle" },
-        { simulation::WeaponId::Korth,       "korth.glb",        "Korth Revolver" }
-    };
+    if (!mapMemory.empty()) {
+        struct MapCollisionTask {
+            std::span<const uint8_t> mem{};
+            simulation::CollisionWorld* world{nullptr};
+            server::ServerMapData mapData{};
+            bool completed{false};
+        } colTask{ mapMemory, &m_collisionWorld, {}, false };
 
-    for (const auto& entry : weaponModelEntries) {
-        std::string weaponPath = resolveAssetPath(entry.filename);
-        if (weaponPath.empty()) {
-            // Also check under guns/ subdirectory
-            weaponPath = resolveAssetPath(std::string("guns/") + entry.filename);
+        // Kick off Jolt BVH deserialization & static body registration in parallel on the worker pool
+        auto joltMapJob = [](void* userData) {
+            auto* t = static_cast<MapCollisionTask*>(userData);
+            t->completed = server::ServerMapLoader::LoadMapFromMemory(t->mem, *t->world, t->mapData);
+        };
+        core::JobHandle hJoltMap = core::JobSystem::Get().Submit(joltMapJob, &colTask);
+
+        // Concurrently on main thread: parse map header, vertex buffers, and parallel decode map textures
+        if (m_bgfxRenderer.LoadBinaryMapFromMemory(mapMemory, "new_dust2.bin")) {
+            m_useBinaryMapRenderer = true;
+            mapLoaded = true;
         }
-        if (!weaponPath.empty()) {
-            core::LoadedModel gunModel;
-            if (core::LoadGlb(weaponPath, gunModel)) {
-                const uint32_t handle = m_bgfxRenderer.UploadModel(gunModel);
-                if (entry.weaponId < m_weaponModels.size()) {
-                    m_weaponModels[entry.weaponId] = handle;
-                }
-                LOG_INFO(core::LogCategory::Resource, "ClientApp: Loaded weapon model '{}' for {} (Handle: {})",
-                         weaponPath, entry.name, handle);
-            }
+
+        // Wait for Jolt BVH deserialization to finish
+        core::JobSystem::Get().Wait(hJoltMap);
+    }
+
+    if (mapLoaded) {
+        const auto& binMap = m_bgfxRenderer.GetBinaryMap();
+        const auto& hdr = binMap.header;
+        const float spanX = hdr.maxBounds[0] - hdr.minBounds[0];
+        const float spanY = hdr.maxBounds[1] - hdr.minBounds[1];
+        const float spanZ = hdr.maxBounds[2] - hdr.minBounds[2];
+        m_mapCenter = simulation::Vec3{
+            (hdr.minBounds[0] + hdr.maxBounds[0]) * 0.5f,
+            (hdr.minBounds[1] + hdr.maxBounds[1]) * 0.5f,
+            hdr.minBounds[2] + spanZ * 0.4f
+        };
+        m_mapHalfSpanY = spanY * 0.5f;
+        m_hasMapCenter = true;
+
+        const auto& spawns = binMap.spawnPoints;
+        if (!spawns.empty()) {
+            m_currentState.position = simulation::Vec3{
+                spawns[0].position[0],
+                spawns[0].position[1],
+                spawns[0].position[2] + simulation::KinematicConfig::STAND_HALF_H + 0.5f
+            };
         } else {
-            LOG_WARN(core::LogCategory::Resource, "ClientApp: Weapon model '{}' not found in search paths", entry.filename);
+            m_currentState.position = simulation::Vec3{
+                m_mapCenter.x,
+                m_mapCenter.y,
+                hdr.minBounds[2] + spanZ * 0.2f + simulation::KinematicConfig::STAND_HALF_H + 0.5f
+            };
+        }
+
+        // Raycast downward to snap accurately to floor if geometry exists below spawn point
+        simulation::RaycastHit spawnHit{};
+        if (m_collisionWorld.Raycast(
+            simulation::Vec3{m_currentState.position.x, m_currentState.position.y, m_currentState.position.z + 10.0f},
+            simulation::Vec3{0.0f, 0.0f, -1.0f},
+            50.0f,
+            spawnHit
+        )) {
+            m_currentState.position.z = spawnHit.hitPoint.z + simulation::KinematicConfig::STAND_HALF_H + 0.05f;
+        }
+
+        m_previousState = m_currentState;
+
+        LOG_INFO(
+            core::LogCategory::Resource,
+            "ClientApp: Ingested binary TACM map '{}' (bounds: {:.1f}x{:.1f}x{:.1f}m, batches: {}, collision BVH: {:.1f} KB)",
+            binMap.header.mapName, spanX, spanY, spanZ, binMap.batches.size(),
+            static_cast<double>(hdr.physicsDataSize) / 1024.0
+        );
+    } else {
+        LOG_ERROR(core::LogCategory::Resource, "ClientApp: Map 'maps/new_dust2.bin' missing from data.pak");
+    }
+    LogPhase("Map Loading (TACM + Collision)");
+
+    // 8. Wait for pre-dispatched async weapon and character model decodes to finish (they ran during window & audio init)
+    for (const auto& handle : asyncJobHandles) {
+        core::JobSystem::Get().Wait(handle);
+    }
+
+    // Upload parsed weapon models to GPU
+    for (const auto& task : weaponTasks) {
+        if (task.success) {
+            const uint32_t handle = m_bgfxRenderer.UploadModel(task.loadedModel);
+            if (task.weaponId < m_weaponModels.size()) {
+                m_weaponModels[task.weaponId] = handle;
+            }
+            LOG_INFO(core::LogCategory::Resource, "ClientApp: Loaded weapon model '{}' for {} (Handle: {})",
+                     task.vfsPath, task.name, handle);
+        } else {
+            LOG_WARN(core::LogCategory::Resource, "ClientApp: Failed to load weapon model '{}' from data.pak", task.vfsPath);
         }
     }
 
     // Default equipped active weapon model (M4A1)
     m_weaponModelHandle = m_weaponModels[simulation::WeaponId::M4A1];
     if (m_weaponModelHandle == 0) {
-        // Fallback to whichever weapon model successfully loaded
         for (size_t i = 1; i < m_weaponModels.size(); ++i) {
             if (m_weaponModels[i] != 0) {
                 m_weaponModelHandle = m_weaponModels[i];
@@ -337,40 +444,29 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
             }
         }
     }
+    LogPhase("Weapon Models Loading");
 
-    // 6c. Load Character Model (character.glb)
-    std::string charPath = resolveAssetPath("character.glb");
-    if (charPath.empty()) charPath = resolveAssetPath("characters/character.glb");
-    if (!charPath.empty()) {
-        core::CharacterRenderModel renderModel;
-        if (core::LoadCharacterRenderModel(charPath, renderModel)) {
-            m_characterModelHandle = m_bgfxRenderer.UploadModel(renderModel.bodyModel);
-            if (renderModel.hasSeparateHead) {
-                m_characterHeadModelHandle = m_bgfxRenderer.UploadModel(renderModel.headModel);
-                m_hasSeparateHeadModel = true;
-            } else {
-                m_hasSeparateHeadModel = false;
-            }
-            m_characterScale = 1.0f;
-            LOG_INFO(core::LogCategory::Resource, "ClientApp: Loaded character render model '{}' (hasSeparateHead: {})",
-                     charPath, m_hasSeparateHeadModel);
+    // Upload Character Models & Hitbox Mesh
+    if (charTaskData.bodySuccess) {
+        m_characterModelHandle = m_bgfxRenderer.UploadModel(charTaskData.renderModel.bodyModel);
+        if (charTaskData.headSuccess) {
+            m_characterHeadModelHandle = m_bgfxRenderer.UploadModel(charTaskData.renderModel.headModel);
+            m_hasSeparateHeadModel = true;
         } else {
-            core::LoadedModel charModel;
-            if (core::LoadGlb(charPath, charModel)) {
-                m_characterModelHandle = m_bgfxRenderer.UploadModel(charModel);
-                m_hasSeparateHeadModel = false;
-                m_characterScale = 1.0f;
-                LOG_INFO(core::LogCategory::Resource, "ClientApp: Loaded fallback character model '{}'", charPath);
-            }
+            m_hasSeparateHeadModel = false;
         }
-
-        m_characterMeshSet = std::make_shared<core::CharacterMeshSet>();
-        if (core::LoadCharacterMeshes(charPath, *m_characterMeshSet)) {
-            m_weaponFeedback.SetCharacterMesh(m_characterMeshSet);
-            LOG_INFO(core::LogCategory::Resource, "ClientApp: Loaded character triangle mesh ({} parts for per-triangle collision)",
-                     m_characterMeshSet->parts.size());
-        }
+        m_characterScale = 1.0f;
+        LOG_INFO(core::LogCategory::Resource, "ClientApp: Loaded character render models from data.pak (hasHead: {})",
+                 m_hasSeparateHeadModel);
     }
+
+    if (charTaskData.meshSetSuccess) {
+        m_characterMeshSet = std::make_shared<core::CharacterMeshSet>(std::move(charTaskData.meshSet));
+        m_weaponFeedback.SetCharacterMesh(m_characterMeshSet);
+        LOG_INFO(core::LogCategory::Resource, "ClientApp: Loaded character hitbox mesh from data.pak ({} parts)",
+                 m_characterMeshSet->parts.size());
+    }
+    LogPhase("Character Model & Hitbox Mesh Loading");
 
     // 7. Initial Player State Setup
     if (!m_hasMapCenter) {
@@ -405,6 +501,7 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
         });
     }
     m_bgfxRenderer.SetPointLights(m_sceneLights);
+    LogPhase("Lighting & Player State Setup");
 
     // 9. RmlUi HUD Subsystem
     if (!m_rmlRenderInterface.Init()) {
@@ -413,45 +510,34 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
     m_rmlRenderInterface.SetViewport(m_windowWidth, m_windowHeight);
 
     Rml::SetSystemInterface(&m_rmlSystemInterface);
+    Rml::SetFileInterface(&m_rmlFileInterface);
     Rml::SetRenderInterface(&m_rmlRenderInterface);
     if (Rml::Initialise()) {
-        const std::string fontPaths[] = {
-            "assets/fonts/RobotoMono-Regular.ttf",
-            "bin/assets/fonts/RobotoMono-Regular.ttf",
-            "../assets/fonts/RobotoMono-Regular.ttf",
-            "../../assets/fonts/RobotoMono-Regular.ttf"
-        };
-        const std::string boldFontPaths[] = {
-            "assets/fonts/RobotoMono-Bold.ttf",
-            "bin/assets/fonts/RobotoMono-Bold.ttf",
-            "../assets/fonts/RobotoMono-Bold.ttf",
-            "../../assets/fonts/RobotoMono-Bold.ttf"
-        };
-
-        for (const auto& fp : fontPaths) {
-            if (std::filesystem::exists(fp)) {
-                Rml::LoadFontFace(fp, "Roboto Mono", Rml::Style::FontStyle::Normal, Rml::Style::FontWeight::Normal, true);
-                break;
+        if (core::vfs::VirtualFileSystem::Get().IsMounted()) {
+            auto regFont = core::vfs::VirtualFileSystem::Get().ReadFile("fonts/RobotoMono-Regular.ttf");
+            if (!regFont.empty()) {
+                Rml::Span<const Rml::byte> fontSpan(reinterpret_cast<const Rml::byte*>(regFont.data()), regFont.size());
+                Rml::LoadFontFace(fontSpan, "Roboto Mono", Rml::Style::FontStyle::Normal, Rml::Style::FontWeight::Normal, true);
             }
-        }
-        for (const auto& fp : boldFontPaths) {
-            if (std::filesystem::exists(fp)) {
-                Rml::LoadFontFace(fp, "Roboto Mono", Rml::Style::FontStyle::Normal, Rml::Style::FontWeight::Bold, false);
-                break;
+            auto boldFont = core::vfs::VirtualFileSystem::Get().ReadFile("fonts/RobotoMono-Bold.ttf");
+            if (!boldFont.empty()) {
+                Rml::Span<const Rml::byte> fontSpan(reinterpret_cast<const Rml::byte*>(boldFont.data()), boldFont.size());
+                Rml::LoadFontFace(fontSpan, "Roboto Mono", Rml::Style::FontStyle::Normal, Rml::Style::FontWeight::Bold, false);
             }
         }
 
         m_rmlContext = Rml::CreateContext("main", Rml::Vector2i(m_windowWidth, m_windowHeight));
         if (m_rmlContext) {
-            m_telemetryHUD.Initialize(m_rmlContext, "assets/ui/perf_metrics.rml");
-            m_consoleOverlay.Init(m_rmlContext, m_window, "assets/ui/console.rml");
+            m_telemetryHUD.Initialize(m_rmlContext, "ui/perf_metrics.rml");
+            m_consoleOverlay.Init(m_rmlContext, m_window, "ui/console.rml");
             m_menuSystem.Init(m_rmlContext, m_window);
             m_menuSystem.SetWeaponSelectCallback([this](uint32_t weaponId) {
                 SelectWeapon(weaponId);
             });
-            m_hudOverlay.Init(m_rmlContext, "assets/ui/hud.rml");
+            m_hudOverlay.Init(m_rmlContext, "ui/hud.rml");
         }
     }
+    LogPhase("RmlUi Init (Fonts, HUD, Menu, Console)");
 
     // 10. Start Simulation Thread (Core 1 - 128Hz Deterministic Loop)
     const simulation::WeaponState initialWeapon = simulation::CreateInitialWeaponState(m_currentWeapon);
@@ -465,6 +551,12 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
     m_networkClient.Connect("127.0.0.1", 27015);
     m_networkClient.SetCollisionWorld(&m_collisionWorld);
     m_networkClient.SetLocalPredictedState(m_currentState);
+    LogPhase("Simulation Thread & Network Connect");
+
+    const double totalInitMs = std::chrono::duration<double, std::milli>(std::chrono::high_resolution_clock::now() - tInitStart).count();
+    LOG_INFO(core::LogCategory::General, "==========================================================");
+    LOG_INFO(core::LogCategory::General, "[PERF-INIT] TOTAL CLIENT INITIALIZATION TIME: {:.2f} ms ({:.2f} s)", totalInitMs, totalInitMs / 1000.0);
+    LOG_INFO(core::LogCategory::General, "==========================================================");
 
     std::cout << "[ClientApp] Client initialized successfully with bgfx renderer." << std::endl;
     return true;
@@ -840,7 +932,11 @@ void ClientApp::Render(float renderAlpha, float dt) noexcept {
     };
     {
         ScopedPhase sceneDrawPhase(m_telemetryCollector, CpuPhase::SceneDraw);
-        m_bgfxRenderer.DrawModel(m_mapModelHandle, identityWorld);
+        if (m_useBinaryMapRenderer) {
+            m_bgfxRenderer.DrawBinaryMap(identityWorld);
+        } else {
+            m_bgfxRenderer.DrawModel(m_mapModelHandle, identityWorld);
+        }
 
         // 5b. Process all authoritative remote entity shot events (Tracers, Surface Impacts, 3D Positional Gunfire)
         m_networkClient.GetRemoteEntityManager().ConsumePendingShots([&](const client::RemoteShotEvent& shot) {
