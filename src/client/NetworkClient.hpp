@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <array>
 #include <chrono>
+#include <string>
+#include <functional>
 
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
@@ -47,11 +49,23 @@ public:
     NetworkClient(const NetworkClient&) = delete;
     NetworkClient& operator=(const NetworkClient&) = delete;
 
+    enum class ConnectionState {
+        Disconnected,
+        Connecting,
+        Connected,
+        Failed
+    };
+
+    using StatusChangeCallback = std::function<void(ConnectionState state, const std::string& message)>;
+
     /// Connects to authoritative dedicated server (e.g. 127.0.0.1:27015).
     bool Connect(const char* ipAddress = "127.0.0.1", uint16_t port = 27015) noexcept;
 
     /// Disconnects and shuts down connection socket.
     void Disconnect() noexcept;
+
+    /// Registers a listener for network connection status updates.
+    void SetStatusCallback(StatusChangeCallback cb) noexcept { m_statusCb = std::move(cb); }
 
     /// Ingests incoming snapshot packets and triggers prediction reconciliation.
     void PollIncomingPackets() noexcept;
@@ -64,8 +78,12 @@ public:
         m_predictionEngine.SetCollisionWorld(world);
     }
 
-    [[nodiscard]] bool IsConnected() const noexcept { return m_connected; }
-    void SetConnected(bool connected) noexcept { m_connected = connected; }
+    [[nodiscard]] bool IsConnected() const noexcept { return m_connectionState == ConnectionState::Connected; }
+    [[nodiscard]] bool IsConnecting() const noexcept { return m_connectionState == ConnectionState::Connecting; }
+    [[nodiscard]] ConnectionState GetConnectionState() const noexcept { return m_connectionState; }
+    void SetConnectionState(ConnectionState state, const std::string& msg = "") noexcept;
+    [[nodiscard]] const std::string& GetConnectedIp() const noexcept { return m_connectedIp; }
+    [[nodiscard]] uint16_t GetConnectedPort() const noexcept { return m_connectedPort; }
     [[nodiscard]] HSteamNetConnection GetConnection() const noexcept { return m_connection; }
     [[nodiscard]] int GetPingMs() const noexcept { return m_pingMs; }
     [[nodiscard]] uint32_t GetMispredictionCount() const noexcept {
@@ -129,7 +147,10 @@ private:
 
     HSteamNetConnection                          m_connection{k_HSteamNetConnection_Invalid};
     ISteamNetworkingSockets*                     m_netSockets{nullptr};
-    bool                                         m_connected{false};
+    ConnectionState                              m_connectionState{ConnectionState::Disconnected};
+    StatusChangeCallback                         m_statusCb{};
+    std::string                                  m_connectedIp{"127.0.0.1"};
+    uint16_t                                     m_connectedPort{27015};
     int                                          m_pingMs{0};
 
     PredictionEngine                             m_predictionEngine{};

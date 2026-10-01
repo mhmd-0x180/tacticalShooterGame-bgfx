@@ -17,17 +17,20 @@ namespace {
         switch (pInfo->m_info.m_eState) {
             case k_ESteamNetworkingConnectionState_Connecting:
                 std::cout << "[NetworkClient] Connection handshake initiated..." << std::endl;
+                s_networkClientInstance->SetConnectionState(NetworkClient::ConnectionState::Connecting, "Initiating handshake...");
                 break;
             case k_ESteamNetworkingConnectionState_Connected:
                 std::cout << "[NetworkClient] Successfully connected to dedicated server!" << std::endl;
-                s_networkClientInstance->SetConnected(true);
+                s_networkClientInstance->SetConnectionState(NetworkClient::ConnectionState::Connected, "Connected");
                 break;
             case k_ESteamNetworkingConnectionState_ProblemDetectedLocally:
-            case k_ESteamNetworkingConnectionState_ClosedByPeer:
-                std::cout << "[NetworkClient] Dedicated server is offline ("
-                          << pInfo->m_info.m_szEndDebug << "). Running in offline practice mode." << std::endl;
+            case k_ESteamNetworkingConnectionState_ClosedByPeer: {
+                std::string reason = (pInfo->m_info.m_szEndDebug[0] != '\0') ? pInfo->m_info.m_szEndDebug : "Server offline or unreachable";
+                std::cout << "[NetworkClient] Dedicated server connection failed (" << reason << "). Running in offline mode." << std::endl;
+                s_networkClientInstance->SetConnectionState(NetworkClient::ConnectionState::Failed, "Connection failed: " + reason);
                 s_networkClientInstance->Disconnect();
                 break;
+            }
             default:
                 break;
         }
@@ -38,26 +41,38 @@ NetworkClient::~NetworkClient() noexcept {
     Disconnect();
 }
 
+void NetworkClient::SetConnectionState(ConnectionState state, const std::string& msg) noexcept {
+    m_connectionState = state;
+    if (m_statusCb) {
+        m_statusCb(state, msg);
+    }
+}
+
 bool NetworkClient::Connect(const char* ipAddress, uint16_t port) noexcept {
     SteamDatagramErrMsg errMsg;
     if (!GameNetworkingSockets_Init(nullptr, errMsg)) {
         std::cerr << "[NetworkClient] GameNetworkingSockets_Init failed: " << errMsg << std::endl;
+        SetConnectionState(ConnectionState::Failed, std::string("Init failed: ") + errMsg);
         return false;
     }
 
     m_netSockets = SteamNetworkingSockets();
     if (!m_netSockets) {
         std::cerr << "[NetworkClient] Failed to acquire SteamNetworkingSockets interface!" << std::endl;
+        SetConnectionState(ConnectionState::Failed, "Sockets interface unavailable");
         return false;
     }
 
     s_networkClientInstance = this;
-    m_connected = false;
+    SetConnectionState(ConnectionState::Connecting, "Connecting...");
 
     SteamNetworkingIPAddr serverAddr;
     serverAddr.Clear();
     serverAddr.ParseString(ipAddress);
     serverAddr.m_port = port;
+
+    m_connectedIp = ipAddress ? std::string(ipAddress) : std::string("127.0.0.1");
+    m_connectedPort = port;
 
     SteamNetworkingConfigValue_t opt;
     opt.SetPtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged, reinterpret_cast<void*>(ConnectionStatusChangedCallback));
@@ -66,6 +81,7 @@ bool NetworkClient::Connect(const char* ipAddress, uint16_t port) noexcept {
 
     if (m_connection == k_HSteamNetConnection_Invalid) {
         std::cerr << "[NetworkClient] Failed to initiate connection to " << ipAddress << ":" << port << std::endl;
+        SetConnectionState(ConnectionState::Failed, "Invalid address or socket error");
         return false;
     }
 
@@ -79,11 +95,13 @@ void NetworkClient::Disconnect() noexcept {
         m_netSockets->CloseConnection(m_connection, 0, "Client disconnecting", false);
         m_connection = k_HSteamNetConnection_Invalid;
     }
-    m_connected = false;
+    if (m_connectionState != ConnectionState::Failed) {
+        m_connectionState = ConnectionState::Disconnected;
+    }
 }
 
 void NetworkClient::SendTickInput(const simulation::UserCommand& currentCmd) noexcept {
-    if (!m_netSockets || m_connection == k_HSteamNetConnection_Invalid || !m_connected) {
+    if (!m_netSockets || m_connection == k_HSteamNetConnection_Invalid || !IsConnected()) {
         return;
     }
 
@@ -139,7 +157,7 @@ void NetworkClient::PollIncomingPackets() noexcept {
 
     m_netSockets->RunCallbacks();
 
-    if (m_connection == k_HSteamNetConnection_Invalid || !m_connected) {
+    if (m_connection == k_HSteamNetConnection_Invalid || !IsConnected()) {
         return;
     }
 

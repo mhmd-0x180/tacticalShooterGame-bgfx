@@ -40,6 +40,32 @@ struct BuyTabModel {
     int selectedWeaponId{1};
 };
 
+/// Server entry for reactive RmlUi data table
+struct ServerEntryModel {
+    std::string name{"Tactical Dedicated Server"};
+    std::string map{"new_dust2"};
+    int         players{0};
+    int         maxPlayers{16};
+    int         tickRate{128};
+    int         ping{0};
+    std::string ip{"127.0.0.1"};
+    int         port{27015};
+    bool        isConnected{false};
+};
+
+/// Fully functional data model for the Servers tab
+struct ServerTabModel {
+    std::string directIp{"127.0.0.1:27015"};
+    int         selectedIndex{-1};
+    int         count{0};
+    std::string connectedIp{"127.0.0.1"};
+    int         connectedPort{27015};
+    bool        hasActiveConnection{false};
+    std::string statusMsg{""};
+    std::string statusType{""}; // "connecting", "error", "success", or ""
+    std::vector<ServerEntryModel> list{};
+};
+
 /// Fully functional data model bound to ConsoleVariables.hpp CVars for the Debug tab
 struct DebugTabModel {
     bool drawHitboxes{false};
@@ -83,6 +109,8 @@ struct AudioTabModel {
 class MenuSystem {
 public:
     using WeaponSelectCallback = std::function<void(uint32_t weaponId)>;
+    using ConnectServerCallback = std::function<void(const std::string& ip, uint16_t port)>;
+    using DisconnectCallback = std::function<void()>;
 
     MenuSystem() noexcept = default;
     ~MenuSystem() noexcept;
@@ -100,6 +128,21 @@ public:
 
     /// Register callback for when player purchases / equips weapon in buy menu
     void SetWeaponSelectCallback(WeaponSelectCallback cb) noexcept { m_weaponSelectCb = std::move(cb); }
+
+    /// Register callback for when player connects to a server via Server Browser
+    void SetConnectServerCallback(ConnectServerCallback cb) noexcept { m_connectServerCb = std::move(cb); }
+
+    /// Register callback for when player disconnects from active server
+    void SetDisconnectCallback(DisconnectCallback cb) noexcept { m_disconnectCb = std::move(cb); }
+
+    /// Initiates LAN broadcast refresh
+    void RefreshLanServers() noexcept;
+
+    /// Updates active connected server IP & port
+    void SetActiveConnection(const std::string& ip, uint16_t port, bool connected) noexcept;
+
+    /// Updates connection status message and type (connecting, error, success, empty)
+    void SetServerStatus(const std::string& msg, const std::string& type = "") noexcept;
 
     /// State queries
     [[nodiscard]] bool IsOpen() const noexcept { return m_settingsOpen || m_buyOpen; }
@@ -172,10 +215,13 @@ private:
     BuyTabModel                         m_buyModel{};
     DebugTabModel                       m_debugModel{};
     AudioTabModel                       m_audioModel{};
+    ServerTabModel                      m_serverModel{};
     std::string                         m_buildVersionStr{};
     std::string                         m_buildFullStr{};
 
     WeaponSelectCallback                m_weaponSelectCb{};
+    ConnectServerCallback               m_connectServerCb{};
+    DisconnectCallback                  m_disconnectCb{};
 };
 
 } // namespace client

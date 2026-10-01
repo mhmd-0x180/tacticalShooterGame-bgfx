@@ -1,0 +1,71 @@
+<rml>
+<head>
+    <title>LAN Server Browser</title>
+    <link type="text/rcss" href="menu_shell.rcss"/>
+</head>
+<body class="menu-tab-body" data-model="menu">
+    <div class="tab-header">
+        <div class="tab-title">LAN SERVER BROWSER</div>
+        <div class="tab-subtitle">Discover active dedicated game servers on the local network (UDP 27014/27015)</div>
+    </div>
+
+    <!-- Direct IP Connect Section -->
+    <div class="settings-section">
+        <div class="section-title">DIRECT CONNECT</div>
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Server IP &amp; Port</div>
+                <div class="row-desc">Enter target LAN / WAN host address (e.g. 127.0.0.1:27015 or 192.168.1.50)</div>
+            </div>
+            <div class="row-control direct-connect-control">
+                <input type="text" id="direct-ip-input" class="server-input" data-value="servers.directIp" />
+                <button data-if="!servers.hasActiveConnection" class="server-action-btn" data-event-click="direct_connect">CONNECT</button>
+                <button data-if="servers.hasActiveConnection" class="server-disconnect-btn" data-event-click="disconnect_server">DISCONNECT</button>
+            </div>
+        </div>
+        <div data-if="servers.statusMsg != ''" class="server-status-banner" data-class-error="servers.statusType == 'error'" data-class-connecting="servers.statusType == 'connecting'" data-class-success="servers.statusType == 'success'">
+            <span class="status-text">{{ servers.statusMsg }}</span>
+        </div>
+    </div>
+
+    <!-- LAN Server List Section -->
+    <div class="settings-section">
+        <div class="server-list-header">
+            <div class="section-title">AVAILABLE LAN SERVERS</div>
+            <button class="server-refresh-btn" data-event-click="refresh_lan">REFRESH LAN</button>
+        </div>
+
+        <div class="server-table">
+            <div class="server-table-head">
+                <div class="col-name">SERVER NAME</div>
+                <div class="col-map">MAP</div>
+                <div class="col-players">PLAYERS</div>
+                <div class="col-tick">TICK</div>
+                <div class="col-ping">PING</div>
+                <div class="col-action">ACTION</div>
+            </div>
+
+            <!-- Server Rows -->
+            <div class="server-table-body">
+                <div data-for="srv, idx : servers.list" class="server-row" data-class-connected="srv.isConnected">
+                    <div class="col-name">{{ srv.name }}</div>
+                    <div class="col-map">{{ srv.map }}</div>
+                    <div class="col-players">{{ srv.players }} / {{ srv.maxPlayers }}</div>
+                    <div class="col-tick">{{ srv.tickRate }} Hz</div>
+                    <div class="col-ping">{{ srv.ping }} ms</div>
+                    <div class="col-action">
+                        <button class="server-join-btn" data-event-click="connect_server(idx)">JOIN</button>
+                        <div class="server-connected-badge">CONNECTED</div>
+                    </div>
+                </div>
+
+                <!-- Empty State -->
+                <div data-if="servers.count == 0" class="server-empty-state">
+                    <div class="empty-title">NO SERVERS FOUND ON LAN</div>
+                    <div class="empty-desc">Make sure a dedicated server executable (server.exe) is running on your network.</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</body>
+</rml>

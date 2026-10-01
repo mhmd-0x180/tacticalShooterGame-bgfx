@@ -13,6 +13,9 @@
             </div>
 
             <div class="sidebar-nav">
+                <button class="nav-btn nav-btn-servers" data-class-active="current_tab == 'servers'" data-event-click="switch_tab('servers')">
+                    SERVERS
+                </button>
                 <button class="nav-btn" data-class-active="current_tab == 'video'" data-event-click="switch_tab('video')">
                     VIDEO
                 </button>

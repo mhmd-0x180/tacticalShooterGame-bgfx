@@ -308,6 +308,7 @@ endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     set_source_files_properties(
         src/core/CrashHandler.cpp
+        src/core/LanDiscovery.cpp
         PROPERTIES COMPILE_OPTIONS "-Wno-conversion;-Wno-sign-conversion;-Wno-pedantic"
     )
     set_source_files_properties(src/simulation/CollisionWorld.cpp PROPERTIES
@@ -325,6 +326,7 @@ add_executable(server
     src/server/HitscanResolver.cpp
     src/server/ServerConsoleInput.cpp
     src/server/BotController.cpp
+    src/core/LanDiscovery.cpp
     src/core/EntityRegistry.cpp
     src/core/JobSystem.cpp
     src/core/GltfLoader.cpp
@@ -382,6 +384,7 @@ add_executable(client
     src/client/renderer/RmlUiRenderInterface.cpp
     src/client/audio/AudioSystem.cpp
     src/server/ServerMapLoader.cpp
+    src/core/LanDiscovery.cpp
     src/core/EntityRegistry.cpp
     src/core/JobSystem.cpp
     src/core/GltfLoader.cpp

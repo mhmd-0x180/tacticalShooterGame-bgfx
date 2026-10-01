@@ -41,6 +41,7 @@
 #include "server/ServerConsoleInput.hpp"
 #include "server/BotController.hpp"
 #include "server/ServerMapLoader.hpp"
+#include "core/LanDiscovery.hpp"
 #include "core/vfs/VirtualFileSystem.hpp"
 
 namespace server {
@@ -80,6 +81,7 @@ static HSteamNetPollGroup                     g_pollGroup{k_HSteamNetPollGroup_I
 static std::atomic<bool>                      g_running{true};
 static simulation::CollisionWorld             g_collisionWorld{};
 static LagCompensator                         g_lagComp{};
+static core::LanBeacon                        g_lanBeacon{};
 
 // Bot System: Server-side entities that produce synthetic UserCommands
 inline constexpr size_t MAX_BOTS = 4;
@@ -212,6 +214,10 @@ void OnConnectionStatusChanged(SteamNetConnectionStatusChangedCallback_t* info) 
                 std::cout << "[Server] Client accepted into slot " << slot
                           << " at spawn (" << client.state.position.x << ", "
                           << client.state.position.y << ", " << client.state.position.z << ")" << std::endl;
+
+                uint8_t count = 0;
+                for (const auto& c : g_clients) { if (c.active) ++count; }
+                g_lanBeacon.Update(count);
             } else {
                 std::cerr << "[Server] Server is full! Rejecting." << std::endl;
                 g_netSockets->CloseConnection(info->m_hConn, 1001, "Server full", false);
@@ -231,6 +237,9 @@ void OnConnectionStatusChanged(SteamNetConnectionStatusChangedCallback_t* info) 
                     break;
                 }
             }
+            uint8_t count = 0;
+            for (const auto& c : g_clients) { if (c.active) ++count; }
+            g_lanBeacon.Update(count);
             g_netSockets->CloseConnection(info->m_hConn, 0, nullptr, false);
             break;
         }
@@ -730,7 +739,12 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    // Initialize LAN UDP Discovery Beacon (Port 27014)
+    server::g_lanBeacon.Initialize(core::LAN_DISCOVERY_PORT);
+    server::g_lanBeacon.SetServerInfo("Tactical Dedicated Server #1", "new_dust2", 0, static_cast<uint8_t>(server::MAX_CLIENTS), server::SERVER_PORT);
+
     std::cout << "[Server] Listening on UDP 127.0.0.1:" << server::SERVER_PORT << "..." << std::endl;
+    std::cout << "[Server] LAN Discovery Beacon active on UDP port " << core::LAN_DISCOVERY_PORT << "..." << std::endl;
     std::cout << "[Server] Authoritative simulation running at " << simulation::TICK_RATE << " Hz." << std::endl;
 
     server::StartConsoleInput();
@@ -758,6 +772,9 @@ int main(int argc, char* argv[]) {
 
         // Poll incoming network packets
         server::PollIncomingPackets();
+
+        // Poll LAN Discovery Beacon queries
+        server::g_lanBeacon.PollAndRespond();
 
         // Drain console input lines and dispatch commands
         server::PollConsoleInput();

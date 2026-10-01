@@ -7,6 +7,7 @@
 #include "MenuSystem.hpp"
 #include "client/audio/AudioSystem.hpp"
 #include "core/BuildVersion.hpp"
+#include "core/LanDiscovery.hpp"
 
 #include <cmath>
 #include <format>
@@ -209,6 +210,33 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
         audioHandle.RegisterMember("ambientPercent", &AudioTabModel::ambientPercent);
     }
 
+    // Register ServerEntryModel struct members for LAN table
+    if (auto srvHandle = constructor.RegisterStruct<ServerEntryModel>()) {
+        srvHandle.RegisterMember("name", &ServerEntryModel::name);
+        srvHandle.RegisterMember("map", &ServerEntryModel::map);
+        srvHandle.RegisterMember("players", &ServerEntryModel::players);
+        srvHandle.RegisterMember("maxPlayers", &ServerEntryModel::maxPlayers);
+        srvHandle.RegisterMember("tickRate", &ServerEntryModel::tickRate);
+        srvHandle.RegisterMember("ping", &ServerEntryModel::ping);
+        srvHandle.RegisterMember("ip", &ServerEntryModel::ip);
+        srvHandle.RegisterMember("port", &ServerEntryModel::port);
+        srvHandle.RegisterMember("isConnected", &ServerEntryModel::isConnected);
+    }
+    constructor.RegisterArray<std::vector<ServerEntryModel>>();
+
+    // Register ServerTabModel struct members
+    if (auto serversHandle = constructor.RegisterStruct<ServerTabModel>()) {
+        serversHandle.RegisterMember("directIp", &ServerTabModel::directIp);
+        serversHandle.RegisterMember("selectedIndex", &ServerTabModel::selectedIndex);
+        serversHandle.RegisterMember("count", &ServerTabModel::count);
+        serversHandle.RegisterMember("connectedIp", &ServerTabModel::connectedIp);
+        serversHandle.RegisterMember("connectedPort", &ServerTabModel::connectedPort);
+        serversHandle.RegisterMember("hasActiveConnection", &ServerTabModel::hasActiveConnection);
+        serversHandle.RegisterMember("statusMsg", &ServerTabModel::statusMsg);
+        serversHandle.RegisterMember("statusType", &ServerTabModel::statusType);
+        serversHandle.RegisterMember("list", &ServerTabModel::list);
+    }
+
     // Pre-sync models from CVars BEFORE binding so initial DOM load reflects persisted settings
     SyncDebugModelFromCVars();
     SyncAudioModelFromCVars();
@@ -217,6 +245,7 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
     constructor.Bind("buy", &m_buyModel);
     constructor.Bind("debug", &m_debugModel);
     constructor.Bind("audio", &m_audioModel);
+    constructor.Bind("servers", &m_serverModel);
     constructor.Bind("current_tab", &m_currentTab);
 
     // Register helper transform functions
@@ -281,6 +310,56 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
         SyncAudioModelToCVars();
     });
 
+    constructor.BindEventCallback("refresh_lan", [this]([[maybe_unused]] Rml::DataModelHandle model,
+                                                        [[maybe_unused]] Rml::Event& ev,
+                                                        [[maybe_unused]] const Rml::VariantList& args) {
+        RefreshLanServers();
+    });
+
+    constructor.BindEventCallback("direct_connect", [this]([[maybe_unused]] Rml::DataModelHandle model,
+                                                           [[maybe_unused]] Rml::Event& ev,
+                                                           [[maybe_unused]] const Rml::VariantList& args) {
+        std::string ip = m_serverModel.directIp;
+        uint16_t port = 27015;
+        const size_t colonPos = ip.find(':');
+        if (colonPos != std::string::npos) {
+            try {
+                port = static_cast<uint16_t>(std::stoi(ip.substr(colonPos + 1)));
+                ip = ip.substr(0, colonPos);
+            } catch (...) {
+                port = 27015;
+            }
+        }
+        SetServerStatus("Connecting to " + ip + ":" + std::to_string(port) + "...", "connecting");
+        if (m_connectServerCb) {
+            m_connectServerCb(ip, port);
+        }
+    });
+
+    constructor.BindEventCallback("disconnect_server", [this]([[maybe_unused]] Rml::DataModelHandle model,
+                                                              [[maybe_unused]] Rml::Event& ev,
+                                                              [[maybe_unused]] const Rml::VariantList& args) {
+        SetServerStatus("Disconnected from server.", "");
+        if (m_disconnectCb) {
+            m_disconnectCb();
+        }
+    });
+
+    constructor.BindEventCallback("connect_server", [this]([[maybe_unused]] Rml::DataModelHandle model,
+                                                           [[maybe_unused]] Rml::Event& ev,
+                                                           const Rml::VariantList& args) {
+        if (!args.empty()) {
+            const int idx = args[0].Get<int>();
+            if (idx >= 0 && static_cast<size_t>(idx) < m_serverModel.list.size()) {
+                const auto& srv = m_serverModel.list[static_cast<size_t>(idx)];
+                SetServerStatus("Connecting to " + srv.name + " (" + srv.ip + ":" + std::to_string(srv.port) + ")...", "connecting");
+                if (m_connectServerCb) {
+                    m_connectServerCb(srv.ip, static_cast<uint16_t>(srv.port));
+                }
+            }
+        }
+    });
+
     m_dataModelHandle = constructor.GetModelHandle();
 
     // 2. Load the Settings shell document
@@ -298,8 +377,9 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
         m_buyDoc->Hide();
     }
 
-    // 4. Load all 6 settings tab partial documents once at initialization
+    // 4. Load all 7 settings tab partial documents once at initialization
     const std::pair<std::string, std::string> tabDescriptors[] = {
+        {"servers",   "ui/menu_servers.rml"},
         {"video",     "ui/menu_video.rml"},
         {"audio",     "ui/menu_audio.rml"},
         {"controls",  "ui/menu_controls.rml"},
@@ -507,6 +587,8 @@ void MenuSystem::SetTab(const std::string& tabName) noexcept {
         SyncDebugModelFromCVars();
     } else if (tabName == "audio") {
         SyncAudioModelFromCVars();
+    } else if (tabName == "servers") {
+        RefreshLanServers();
     }
 }
 
@@ -619,12 +701,96 @@ bool MenuSystem::ProcessEvent(const SDL_Event& event) noexcept {
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Per-Frame Update
-// ─────────────────────────────────────────────────────────────────────────────
+// Static LAN Discovery Scanner
+static core::LanScanner s_lanScanner{};
+
+void MenuSystem::RefreshLanServers() noexcept {
+    s_lanScanner.Clear();
+    s_lanScanner.Refresh(core::LAN_DISCOVERY_PORT);
+    LOG_INFO(core::LogCategory::Net, "[MenuSystem] Broadcasted LAN discovery query.");
+}
+
+void MenuSystem::SetActiveConnection(const std::string& ip, uint16_t port, bool connected) noexcept {
+    m_serverModel.connectedIp = ip;
+    m_serverModel.connectedPort = port;
+    m_serverModel.hasActiveConnection = connected;
+    for (auto& srv : m_serverModel.list) {
+        const bool isSameHost = (srv.ip == ip) || 
+                                ((ip == "127.0.0.1" || ip.empty() || ip.rfind("172.", 0) == 0 || ip.rfind("192.168.", 0) == 0 || ip.rfind("10.", 0) == 0) &&
+                                 (srv.ip == "127.0.0.1" || srv.ip.rfind("172.", 0) == 0 || srv.ip.rfind("192.168.", 0) == 0 || srv.ip.rfind("10.", 0) == 0));
+        srv.isConnected = connected && isSameHost && (srv.port == port);
+    }
+    if (m_dataModelHandle) {
+        m_dataModelHandle.DirtyVariable("servers");
+    }
+}
+
+void MenuSystem::SetServerStatus(const std::string& msg, const std::string& type) noexcept {
+    m_serverModel.statusMsg = msg;
+    m_serverModel.statusType = type;
+    if (m_dataModelHandle) {
+        m_dataModelHandle.DirtyVariable("servers");
+    }
+}
 
 void MenuSystem::Update() noexcept {
-    // Menu is reactive to user input and tab changes. No per-frame model overwrite needed.
+    if (!m_settingsOpen || m_currentTab != "servers") return;
+
+    // Poll incoming UDP replies from dedicated servers
+    s_lanScanner.PollResponses();
+
+    const auto discovered = s_lanScanner.GetDiscoveredServers();
+    bool changed = false;
+
+    if (m_serverModel.list.size() != discovered.size()) {
+        changed = true;
+    } else {
+        for (size_t i = 0; i < discovered.size(); ++i) {
+            const auto& curIp = m_serverModel.connectedIp;
+            const auto& srvIp = discovered[i].ipAddress;
+            const bool isSameHost = (srvIp == curIp) ||
+                                    ((curIp == "127.0.0.1" || curIp.empty() || curIp.rfind("172.", 0) == 0 || curIp.rfind("192.168.", 0) == 0 || curIp.rfind("10.", 0) == 0) &&
+                                     (srvIp == "127.0.0.1" || srvIp.rfind("172.", 0) == 0 || srvIp.rfind("192.168.", 0) == 0 || srvIp.rfind("10.", 0) == 0));
+            const bool expectConnected = m_serverModel.hasActiveConnection && isSameHost && (m_serverModel.connectedPort == discovered[i].gamePort);
+
+            if (m_serverModel.list[i].ip != discovered[i].ipAddress ||
+                m_serverModel.list[i].port != discovered[i].gamePort ||
+                m_serverModel.list[i].players != discovered[i].activePlayers ||
+                m_serverModel.list[i].ping != discovered[i].pingMs ||
+                m_serverModel.list[i].isConnected != expectConnected) {
+                changed = true;
+                break;
+            }
+        }
+    }
+
+    if (changed) {
+        m_serverModel.list.clear();
+        for (const auto& srv : discovered) {
+            ServerEntryModel entry{};
+            entry.name = srv.serverName;
+            entry.map = srv.mapName;
+            entry.players = srv.activePlayers;
+            entry.maxPlayers = srv.maxPlayers;
+            entry.tickRate = srv.tickRate;
+            entry.ping = srv.pingMs;
+            entry.ip = srv.ipAddress;
+            entry.port = srv.gamePort;
+
+            const auto& curIp = m_serverModel.connectedIp;
+            const auto& srvIp = srv.ipAddress;
+            const bool isSameHost = (srvIp == curIp) ||
+                                    ((curIp == "127.0.0.1" || curIp.empty() || curIp.rfind("172.", 0) == 0 || curIp.rfind("192.168.", 0) == 0 || curIp.rfind("10.", 0) == 0) &&
+                                     (srvIp == "127.0.0.1" || srvIp.rfind("172.", 0) == 0 || srvIp.rfind("192.168.", 0) == 0 || srvIp.rfind("10.", 0) == 0));
+            entry.isConnected = m_serverModel.hasActiveConnection && isSameHost && (m_serverModel.connectedPort == srv.gamePort);
+
+            m_serverModel.list.push_back(entry);
+        }
+        m_serverModel.count = static_cast<int>(m_serverModel.list.size());
+        if (m_dataModelHandle) {
+            m_dataModelHandle.DirtyVariable("servers");
+        }
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

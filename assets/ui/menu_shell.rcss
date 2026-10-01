@@ -553,3 +553,259 @@ scrollbarvertical sliderarrowinc {
     width: 0px;
     height: 0px;
 }
+
+/* ── LAN Server Browser Styles ──────────────────────────────── */
+.nav-btn-servers {
+    color: #00d4aa;
+}
+
+.nav-btn-servers:hover {
+    color: #00ffcc;
+}
+
+.direct-connect-control {
+    display: flex;
+    flex-direction: row;
+    gap: 10px;
+    align-items: center;
+}
+
+.server-input {
+    background-color: #121212;
+    border-width: 1px;
+    border-color: #333333;
+    border-radius: 3px;
+    color: #ffffff;
+    font-family: "Roboto Mono";
+    font-size: 12px;
+    padding: 6px 12px;
+    width: 220px;
+}
+
+.server-input:focus {
+    border-color: #00d4aa;
+}
+
+.server-action-btn,
+.server-refresh-btn,
+.server-join-btn {
+    background-color: #1a1a1a;
+    border-width: 1px;
+    border-color: #333333;
+    border-radius: 3px;
+    color: #ffffff;
+    font-family: "Roboto Mono";
+    font-size: 11px;
+    font-weight: bold;
+    letter-spacing: 1px;
+    padding: 6px 14px;
+    cursor: pointer;
+}
+
+.server-action-btn:hover,
+.server-refresh-btn:hover {
+    background-color: #262626;
+    border-color: #00d4aa;
+    color: #00ffcc;
+}
+
+.server-disconnect-btn {
+    background-color: #1e1214;
+    border-width: 1px;
+    border-color: #ff4757;
+    border-radius: 4px;
+    color: #ff4757;
+    font-family: "Roboto Mono";
+    font-size: 11px;
+    font-weight: bold;
+    letter-spacing: 1px;
+    padding: 6px 14px;
+    cursor: pointer;
+}
+
+.server-disconnect-btn:hover {
+    background-color: #ff4757;
+    border-color: #ff6b81;
+    color: #ffffff;
+}
+
+.server-status-banner {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    padding: 8px 14px;
+    margin-top: 8px;
+    border-radius: 4px;
+    font-family: "Roboto Mono";
+    font-size: 11px;
+    font-weight: bold;
+    letter-spacing: 0.5px;
+    background-color: #1a1a1a;
+    border-width: 1px;
+    border-color: #333333;
+    color: #cccccc;
+}
+
+.server-status-banner.connecting {
+    background-color: #1f1d14;
+    border-color: #e67e22;
+    color: #f39c12;
+}
+
+.server-status-banner.error {
+    background-color: #241416;
+    border-color: #e74c3c;
+    color: #ff6b81;
+}
+
+.server-status-banner.success {
+    background-color: #14241d;
+    border-color: #00d4aa;
+    color: #00ffcc;
+}
+
+.status-text {
+    color: inherit;
+    font-size: 11px;
+    font-weight: bold;
+}
+
+.server-join-btn {
+    display: inline-block;
+    background-color: #008766;
+    border-color: #00b388;
+    color: #ffffff;
+}
+
+.server-join-btn:hover {
+    background-color: #00b388;
+    border-color: #00ffcc;
+}
+
+.server-row.connected .server-join-btn {
+    display: none;
+}
+
+.server-connected-badge {
+    display: none;
+    background-color: #1a2e26;
+    border-width: 1px;
+    border-color: #00d4aa;
+    border-radius: 3px;
+    color: #00ffcc;
+    font-family: "Roboto Mono";
+    font-size: 10px;
+    font-weight: bold;
+    letter-spacing: 1px;
+    padding: 5px 8px;
+    text-align: center;
+}
+
+.server-row.connected .server-connected-badge {
+    display: inline-block;
+}
+
+.server-list-header {
+    display: flex;
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+}
+
+.server-table {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    background-color: #0d0d0d;
+    border-width: 1px;
+    border-color: #262626;
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.server-table-head {
+    display: flex;
+    flex-direction: row;
+    padding: 10px 16px;
+    background-color: #141414;
+    border-bottom-width: 1px;
+    border-bottom-color: #262626;
+    color: #8c8c8c;
+    font-size: 11px;
+    font-weight: bold;
+    letter-spacing: 1px;
+}
+
+.server-table-body {
+    display: flex;
+    flex-direction: column;
+    min-height: 140px;
+}
+
+.server-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    padding: 10px 16px;
+    border-bottom-width: 1px;
+    border-bottom-color: #1a1a1a;
+    font-size: 12px;
+}
+
+.server-row:hover {
+    background-color: #1a1a1a;
+}
+
+.col-name {
+    width: 38%;
+    color: #ffffff;
+    font-weight: bold;
+}
+
+.col-map {
+    width: 20%;
+    color: #cccccc;
+}
+
+.col-players {
+    width: 14%;
+    color: #00d4aa;
+}
+
+.col-tick {
+    width: 10%;
+    color: #8c8c8c;
+}
+
+.col-ping {
+    width: 10%;
+    color: #00ffcc;
+}
+
+.col-action {
+    width: 8%;
+    text-align: right;
+}
+
+.server-empty-state {
+    padding: 40px 20px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+}
+
+.empty-title {
+    color: #737373;
+    font-size: 13px;
+    font-weight: bold;
+    letter-spacing: 1px;
+    margin-bottom: 6px;
+}
+
+.empty-desc {
+    color: #525252;
+    font-size: 11px;
+}

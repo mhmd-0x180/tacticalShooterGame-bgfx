@@ -534,6 +534,26 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
             m_menuSystem.SetWeaponSelectCallback([this](uint32_t weaponId) {
                 SelectWeapon(weaponId);
             });
+            m_menuSystem.SetConnectServerCallback([this](const std::string& ip, uint16_t port) {
+                LOG_INFO(core::LogCategory::Net, "[ClientApp] Switching server to {}:{}...", ip, port);
+                m_networkClient.Disconnect();
+                m_networkClient.Connect(ip.c_str(), port);
+                m_networkClient.SetCollisionWorld(&m_collisionWorld);
+                m_networkClient.SetLocalPredictedState(m_currentState);
+            });
+            m_menuSystem.SetDisconnectCallback([this]() {
+                LOG_INFO(core::LogCategory::Net, "[ClientApp] User disconnected from server via menu.");
+                m_networkClient.Disconnect();
+            });
+            m_networkClient.SetStatusCallback([this](NetworkClient::ConnectionState state, const std::string& msg) {
+                if (state == NetworkClient::ConnectionState::Connected) {
+                    m_menuSystem.SetServerStatus("Connected to " + m_networkClient.GetConnectedIp() + ":" + std::to_string(m_networkClient.GetConnectedPort()), "success");
+                } else if (state == NetworkClient::ConnectionState::Connecting) {
+                    m_menuSystem.SetServerStatus(msg, "connecting");
+                } else if (state == NetworkClient::ConnectionState::Failed) {
+                    m_menuSystem.SetServerStatus(msg, "error");
+                }
+            });
             m_hudOverlay.Init(m_rmlContext, "ui/hud.rml");
         }
     }
@@ -547,11 +567,10 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
 
     m_running = true;
 
-    // 11. Connect to Dedicated Server
-    m_networkClient.Connect("127.0.0.1", 27015);
+    // Ready for LAN discovery / Server Browser connection
     m_networkClient.SetCollisionWorld(&m_collisionWorld);
     m_networkClient.SetLocalPredictedState(m_currentState);
-    LogPhase("Simulation Thread & Network Connect");
+    LogPhase("Simulation Thread & Ready");
 
     const double totalInitMs = std::chrono::duration<double, std::milli>(std::chrono::high_resolution_clock::now() - tInitStart).count();
     LOG_INFO(core::LogCategory::General, "==========================================================");
@@ -1508,8 +1527,10 @@ void ClientApp::Run() noexcept {
                 m_telemetryCollector.UpdateNetwork(m_networkClient.GetConnection());
                 m_telemetryCollector.SyncRollbackCount(m_networkClient.GetMispredictionCount());
                 m_telemetryCollector.SetTickDelta(m_networkClient.GetInputLead());
+                m_menuSystem.SetActiveConnection(m_networkClient.GetConnectedIp(), m_networkClient.GetConnectedPort(), true);
             } else {
                 m_telemetryCollector.MarkNetworkDisconnected();
+                m_menuSystem.SetActiveConnection("", 0, false);
             }
             m_networkClient.GetRemoteEntityManager().AdvanceTime(frameTime);
         }
