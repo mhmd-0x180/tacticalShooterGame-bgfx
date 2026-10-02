@@ -330,10 +330,38 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
     // 7. Map Ingestion (Strictly from memory-mapped data.pak)
     bool mapLoaded = false;
     std::span<const uint8_t> mapMemory{};
+    std::string mapPathToLoad = "maps/new_dust2.bin";
+    std::string mapNameToLoad = "new_dust2.bin";
+
+    std::string cvarMap(core::r_map_name.GetStringView());
+    if (!cvarMap.empty()) {
+        if (!cvarMap.ends_with(".bin")) {
+            cvarMap += ".bin";
+        }
+        if (!cvarMap.starts_with("maps/")) {
+            mapPathToLoad = "maps/" + cvarMap;
+        } else {
+            mapPathToLoad = cvarMap;
+        }
+        mapNameToLoad = cvarMap.substr(cvarMap.find_last_of("/\\") != std::string::npos ? cvarMap.find_last_of("/\\") + 1 : 0);
+    }
+
     if (core::vfs::VirtualFileSystem::Get().IsMounted()) {
-        mapMemory = core::vfs::VirtualFileSystem::Get().ReadFile("maps/new_dust2.bin");
+        mapMemory = core::vfs::VirtualFileSystem::Get().ReadFile(mapPathToLoad);
         if (mapMemory.empty()) {
-            mapMemory = core::vfs::VirtualFileSystem::Get().ReadFile("new_dust2.bin");
+            mapMemory = core::vfs::VirtualFileSystem::Get().ReadFile(mapNameToLoad);
+        }
+        // If specified cvar map was not found, fallback to available maps
+        if (mapMemory.empty()) {
+            const std::vector<std::string> fallbacks = {"maps/Valorant_-_Lotus.bin", "maps/new_dust2.bin", "maps/de_mirage_d.bin", "maps/de_dust2.bin"};
+            for (const auto& fb : fallbacks) {
+                mapMemory = core::vfs::VirtualFileSystem::Get().ReadFile(fb);
+                if (!mapMemory.empty()) {
+                    mapPathToLoad = fb;
+                    mapNameToLoad = fb.substr(fb.find_last_of("/\\") + 1);
+                    break;
+                }
+            }
         }
     }
 
@@ -353,7 +381,7 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
         core::JobHandle hJoltMap = core::JobSystem::Get().Submit(joltMapJob, &colTask);
 
         // Concurrently on main thread: parse map header, vertex buffers, and parallel decode map textures
-        if (m_bgfxRenderer.LoadBinaryMapFromMemory(mapMemory, "new_dust2.bin")) {
+        if (m_bgfxRenderer.LoadBinaryMapFromMemory(mapMemory, mapNameToLoad)) {
             m_useBinaryMapRenderer = true;
             mapLoaded = true;
         }
@@ -554,6 +582,10 @@ bool ClientApp::Initialize(const char* title, int width, int height, const char*
                     m_menuSystem.SetServerStatus(msg, "error");
                 }
             });
+            m_menuSystem.SetMapSelectCallback([this](const std::string& mapId) {
+                LOG_INFO(core::LogCategory::Resource, "[ClientApp] User selected map '{}' from UI menu.", mapId);
+                ChangeMap(mapId);
+            });
             m_hudOverlay.Init(m_rmlContext, "ui/hud.rml");
         }
     }
@@ -666,10 +698,14 @@ void ClientApp::ProcessInput(float dt) noexcept {
         }
 
         if (ev.type == SDL_EVENT_MOUSE_MOTION) {
+            const float sensMult = core::sensitivity.GetFloat();
+            const float yawSens  = core::m_yaw.GetFloat() * sensMult;
+            const float pitchSens = core::m_pitch.GetFloat() * sensMult;
+
             m_mouseDeltaX += ev.motion.xrel;
             m_mouseDeltaY += ev.motion.yrel;
-            m_cameraYaw   -= ev.motion.xrel * m_mouseSensitivity;
-            m_cameraPitch -= ev.motion.yrel * m_mouseSensitivity;
+            m_cameraYaw   -= ev.motion.xrel * yawSens;
+            m_cameraPitch -= ev.motion.yrel * pitchSens;
             m_cameraPitch  = std::clamp(m_cameraPitch, -89.0f, 89.0f);
             while (m_cameraYaw >= 360.0f) m_cameraYaw -= 360.0f;
             while (m_cameraYaw < 0.0f)    m_cameraYaw += 360.0f;
@@ -1617,6 +1653,126 @@ void ClientApp::Run() noexcept {
             }
         }
     }
+}
+
+bool ClientApp::ChangeMap(const std::string& mapName) noexcept {
+    std::string cleanName = mapName;
+    if (cleanName.ends_with(".bin")) {
+        cleanName = cleanName.substr(0, cleanName.size() - 4);
+    }
+    if (cleanName.starts_with("maps/")) {
+        cleanName = cleanName.substr(5);
+    }
+
+    // If the map is already loaded and active, return immediately
+    if (m_bgfxRenderer.HasBinaryMap() && core::r_map_name.GetStringView() == cleanName) {
+        LOG_INFO(core::LogCategory::Resource, "[ClientApp] Map '{}' is already active.", cleanName);
+        return true;
+    }
+
+    const std::string fullVfsPath = "maps/" + cleanName + ".bin";
+    const std::string binFileName = cleanName + ".bin";
+
+    std::span<const uint8_t> mapMemory{};
+    if (core::vfs::VirtualFileSystem::Get().IsMounted()) {
+        mapMemory = core::vfs::VirtualFileSystem::Get().ReadFile(fullVfsPath);
+        if (mapMemory.empty()) {
+            mapMemory = core::vfs::VirtualFileSystem::Get().ReadFile(binFileName);
+        }
+    }
+
+    if (mapMemory.empty()) {
+        LOG_ERROR(core::LogCategory::Resource, "[ClientApp] Failed to load map '{}' - binary not found in VFS.", fullVfsPath);
+        return false;
+    }
+
+    // Stop simulation thread while swapping physical collision bodies
+    m_simThread.Stop();
+
+    // Clear existing static bodies from collision world and load the new map's physics
+    m_collisionWorld.ClearStaticMap();
+
+    server::ServerMapData mapData{};
+    if (!server::ServerMapLoader::LoadMapFromMemory(mapMemory, m_collisionWorld, mapData)) {
+        LOG_ERROR(core::LogCategory::Resource, "[ClientApp] Failed to load physics/collision data for map '{}'!", binFileName);
+    }
+
+    // Ingest into bgfx GPU renderer (LoadBinaryMapFromMemory unloads previous map internally)
+    if (!m_bgfxRenderer.LoadBinaryMapFromMemory(mapMemory, binFileName)) {
+        LOG_ERROR(core::LogCategory::Render, "[ClientApp] Failed to load GPU binary map for '{}'!", binFileName);
+        return false;
+    }
+    m_useBinaryMapRenderer = true;
+
+    // Calculate center and spawn position
+    const auto& binMap = m_bgfxRenderer.GetBinaryMap();
+    const auto& hdr = binMap.header;
+    const float spanX = hdr.maxBounds[0] - hdr.minBounds[0];
+    const float spanY = hdr.maxBounds[1] - hdr.minBounds[1];
+    const float spanZ = hdr.maxBounds[2] - hdr.minBounds[2];
+    m_mapCenter = simulation::Vec3{
+        (hdr.minBounds[0] + hdr.maxBounds[0]) * 0.5f,
+        (hdr.minBounds[1] + hdr.maxBounds[1]) * 0.5f,
+        hdr.minBounds[2] + spanZ * 0.4f
+    };
+    m_mapHalfSpanY = spanY * 0.5f;
+    m_hasMapCenter = true;
+
+    const auto& spawns = binMap.spawnPoints;
+    if (!spawns.empty()) {
+        m_currentState.position = simulation::Vec3{
+            spawns[0].position[0],
+            spawns[0].position[1],
+            spawns[0].position[2] + simulation::KinematicConfig::STAND_HALF_H + 0.5f
+        };
+    } else {
+        m_currentState.position = simulation::Vec3{
+            m_mapCenter.x,
+            m_mapCenter.y,
+            hdr.minBounds[2] + spanZ * 0.2f + simulation::KinematicConfig::STAND_HALF_H + 0.5f
+        };
+    }
+
+    simulation::RaycastHit spawnHit{};
+    if (m_collisionWorld.Raycast(
+        simulation::Vec3{m_currentState.position.x, m_currentState.position.y, m_currentState.position.z + 10.0f},
+        simulation::Vec3{0.0f, 0.0f, -1.0f},
+        50.0f,
+        spawnHit
+    )) {
+        m_currentState.position.z = spawnHit.hitPoint.z + simulation::KinematicConfig::STAND_HALF_H + 0.05f;
+    }
+
+    m_currentState.velocity = simulation::Vec3{0.0f, 0.0f, 0.0f};
+    m_previousState = m_currentState;
+
+    // Update lighting for new map bounds
+    m_sceneLights.clear();
+    m_sceneLights.push_back(renderer::PointLight{
+        renderer::Vec3{m_mapCenter.x, m_mapCenter.y, m_mapCenter.z + 80.0f},
+        500.0f,
+        renderer::Vec3{1.0f, 0.98f, 0.92f},
+        14.0f
+    });
+    m_bgfxRenderer.SetPointLights(m_sceneLights);
+
+    // Update CVar and MenuSystem active map
+    core::r_map_name.SetString(cleanName);
+    core::SaveConfigFile("config.cfg");
+    m_menuSystem.SetActiveMap(cleanName);
+
+    // Restart simulation thread
+    const simulation::WeaponState initialWeapon = simulation::CreateInitialWeaponState(m_currentWeapon);
+    m_simThread.SetInitialState(m_currentState, initialWeapon);
+    m_simThread.SetTimingSink(&SimThreadTimingSink, &m_telemetryCollector);
+    m_simThread.Start(&m_collisionWorld, &audio::AudioSystem::Get().GetCommandQueue(), 1);
+
+    // Update network client prediction
+    m_networkClient.SetCollisionWorld(&m_collisionWorld);
+    m_networkClient.SetLocalPredictedState(m_currentState);
+
+    LOG_INFO(core::LogCategory::Resource, "[ClientApp] Successfully changed map to '{}' ({:.1f}x{:.1f}x{:.1f}m).", cleanName, spanX, spanY, spanZ);
+    return true;
 }
 
 } // namespace client

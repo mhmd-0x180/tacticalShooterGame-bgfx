@@ -20,11 +20,13 @@
 #include <sched.h>
 #endif
 
+#ifndef CPU_PAUSE
 #if defined(_MSC_VER) || defined(__x86_64__) || defined(_M_X64)
 #include <immintrin.h>
 #define CPU_PAUSE() _mm_pause()
 #else
 #define CPU_PAUSE() std::this_thread::yield()
+#endif
 #endif
 
 namespace core {
@@ -167,18 +169,21 @@ void JobSystem::PushJobToWorker(const Job& job, uint32_t targetWorker) noexcept 
     if (m_workerCount == 0) return;
 
     const uint32_t initialWorker = targetWorker % m_workerCount;
-    for (uint32_t offset = 0; offset < m_workerCount; ++offset) {
-        const uint32_t w = (initialWorker + offset) % m_workerCount;
-        if (m_deques[w].Push(job)) {
-            m_wakeSignal.fetch_add(1, std::memory_order_release);
-            m_wakeSignal.notify_one();
-            return;
+    while (m_running.load(std::memory_order_relaxed)) {
+        for (uint32_t offset = 0; offset < m_workerCount; ++offset) {
+            const uint32_t w = (initialWorker + offset) % m_workerCount;
+            if (m_deques[w].Push(job)) {
+                m_wakeSignal.fetch_add(1, std::memory_order_release);
+                m_wakeSignal.notify_one();
+                return;
+            }
+        }
+
+        // Deques are full: Help process one job before retrying to prevent deadlock
+        if (!ExecuteOneJob()) {
+            CPU_PAUSE();
         }
     }
-
-    // All worker deques full
-    assert(false && "JobSystem: Worker deques full (1024 jobs per worker limit)!");
-    LOG_ERROR(LogCategory::General, "JobSystem: All worker deques are full! Dropping job.");
 }
 
 JobHandle JobSystem::Submit(JobFn fn, const void* data, size_t dataSize) noexcept {
@@ -308,11 +313,31 @@ bool JobSystem::IsComplete(JobHandle handle) const noexcept {
     return batch.unfinishedJobs.load(std::memory_order_acquire) <= 0;
 }
 
+bool JobSystem::ExecuteOneJob() noexcept {
+    if (m_workerCount == 0) return false;
+
+    // Try to steal a job from any worker deque
+    for (uint32_t w = 0; w < m_workerCount; ++w) {
+        std::optional<Job> job = m_deques[w].Steal();
+        if (job.has_value()) {
+            if (job->func) {
+                void* userData = job->rawPointer ? job->rawPointer : job->payload;
+                job->func(userData);
+            }
+            FinishJob(job->batchIndex, job->batchGeneration);
+            return true;
+        }
+    }
+    return false;
+}
+
 void JobSystem::Wait(JobHandle handle) noexcept {
     if (!handle.IsValid()) return;
 
     while (!IsComplete(handle)) {
-        CPU_PAUSE();
+        if (!ExecuteOneJob()) {
+            CPU_PAUSE();
+        }
     }
 }
 

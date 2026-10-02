@@ -214,6 +214,17 @@ bool ServerMapLoader::LoadMapFromMemory(
 
         // Create Static Body in Jolt Physics
         JPH::BodyInterface& bodyInterface = physicsSystem.GetBodyInterface();
+
+        // If a static body already existed from a previous load, remove and destroy it
+        if (outData.staticBodyId != 0xFFFFFFFFu) {
+            JPH::BodyID oldBodyId(outData.staticBodyId);
+            if (!oldBodyId.IsInvalid()) {
+                bodyInterface.RemoveBody(oldBodyId);
+                bodyInterface.DestroyBody(oldBodyId);
+            }
+            outData.staticBodyId = 0xFFFFFFFFu;
+        }
+
         JPH::BodyCreationSettings bodySettings(
             staticShape,
             JPH::RVec3::sZero(),
@@ -321,6 +332,31 @@ bool ServerMapLoader::LoadMapFromMemory(
     ServerMapData& outData,
     core::EntityRegistry* registry
 ) {
+    collisionWorld.ClearStaticMap();
+
+    if (buffer.size() < sizeof(core::MapHeader)) {
+        outData = ServerMapData{};
+        outData.success = false;
+        outData.errorMessage = "ServerMapLoader: Buffer too small for MapHeader";
+        LOG_ERROR(core::LogCategory::Resource, "{}", outData.errorMessage);
+        return false;
+    }
+
+    core::MapHeader header{};
+    std::memcpy(&header, buffer.data(), sizeof(header));
+
+    if (header.physicsDataSize > 0 && header.physicsDataOffset > 0 &&
+        header.physicsDataOffset + header.physicsDataSize <= buffer.size()) {
+        EnsureJoltInitialized();
+        const uint8_t* physPtr = buffer.data() + header.physicsDataOffset;
+        MemoryStreamIn memStream(physPtr, static_cast<size_t>(header.physicsDataSize));
+
+        JPH::Shape::ShapeResult shapeResult = JPH::Shape::sRestoreFromBinaryState(memStream);
+        if (!shapeResult.HasError() && shapeResult.Get()) {
+            collisionWorld.LoadStaticShape(shapeResult.Get().GetPtr());
+        }
+    }
+
     JPH::PhysicsSystem* physicsSystem = collisionWorld.GetPhysicsSystem();
     if (!physicsSystem) {
         outData = ServerMapData{};
@@ -330,7 +366,46 @@ bool ServerMapLoader::LoadMapFromMemory(
         return false;
     }
 
-    return LoadMapFromMemory(buffer, *physicsSystem, outData, registry);
+    // Call base without re-adding physics body since LoadStaticShape handled it
+    outData = ServerMapData{};
+    outData.mapName = header.mapName;
+    std::memcpy(outData.minBounds, header.minBounds, sizeof(outData.minBounds));
+    std::memcpy(outData.maxBounds, header.maxBounds, sizeof(outData.maxBounds));
+
+    // Spawn points & trigger volumes
+    if (header.spawnPointCount > 0 && header.spawnDataOffset > 0 &&
+        header.spawnDataOffset + header.spawnDataSize <= buffer.size()) {
+        outData.spawnPoints.resize(header.spawnPointCount);
+        std::memcpy(outData.spawnPoints.data(),
+                    buffer.data() + header.spawnDataOffset,
+                    static_cast<size_t>(header.spawnDataSize));
+
+        if (registry) {
+            for (const auto& sp : outData.spawnPoints) {
+                core::EntityId entity = registry->CreateEntity();
+                registry->EmplaceComponent<core::TransformComponent>(
+                    entity,
+                    core::Vec3{sp.position[0], sp.position[1], sp.position[2]},
+                    core::Vec3{0.0f, sp.yaw, 0.0f}
+                );
+                registry->EmplaceComponent<core::SpawnPointComponent>(
+                    entity,
+                    sp.team
+                );
+            }
+        }
+    }
+
+    if (header.bombSiteCount > 0 && header.bombSiteDataOffset > 0 &&
+        header.bombSiteDataOffset + header.bombSiteDataSize <= buffer.size()) {
+        outData.bombSites.resize(header.bombSiteCount);
+        std::memcpy(outData.bombSites.data(),
+                    buffer.data() + header.bombSiteDataOffset,
+                    static_cast<size_t>(header.bombSiteDataSize));
+    }
+
+    outData.success = true;
+    return true;
 }
 
 } // namespace server

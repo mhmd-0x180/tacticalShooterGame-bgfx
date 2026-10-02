@@ -441,76 +441,9 @@ if(WIN32)
 endif()
 
 # -----------------------------------------------------------------------------
-# Target 4: Standalone Asset Pipeline Tools (MapBaker, ModelBaker, PakTool, AssetCooker)
 # -----------------------------------------------------------------------------
-add_executable(MapBaker
-    src/tools/MapBaker.cpp
-    src/core/Logger.cpp
-)
-target_include_directories(MapBaker
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
-    SYSTEM PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/cgltf
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/JoltPhysics
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/bx/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/bimg/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern
-)
-target_link_libraries(MapBaker
-    PRIVATE
-        project_warnings_and_optimizations
-        Jolt
-        SDL3::SDL3
-        bimg_encode
-        bimg
-        bx
-        Threads::Threads
-)
-if(WIN32)
-    target_link_libraries(MapBaker PRIVATE dbghelp ws2_32)
-endif()
-
-add_executable(ModelBaker
-    src/tools/ModelBaker.cpp
-    src/core/GltfLoader.cpp
-    src/core/Logger.cpp
-    src/core/vfs/VirtualFileSystem.cpp
-)
-target_include_directories(ModelBaker
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
-    SYSTEM PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/cgltf
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/JoltPhysics
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/bx/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/bimg/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern
-)
-target_link_libraries(ModelBaker
-    PRIVATE
-        project_warnings_and_optimizations
-        Jolt
-        SDL3::SDL3
-        bimg_encode
-        bimg
-        bx
-        Threads::Threads
-)
-if(WIN32)
-    target_link_libraries(ModelBaker PRIVATE dbghelp ws2_32)
-endif()
-
-add_executable(PakTool
-    src/tools/PakTool.cpp
-)
-target_include_directories(PakTool
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
-)
-target_link_libraries(PakTool
-    PRIVATE
-        project_warnings_and_optimizations
-        Threads::Threads
-)
-
+# Target 4: Unified Asset Pipeline (AssetCooker)
+# -----------------------------------------------------------------------------
 add_executable(AssetCooker
     src/tools/AssetCooker.cpp
     src/core/GltfLoader.cpp
@@ -724,8 +657,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         src/client/HudOverlay.cpp
         src/core/GltfLoader.cpp
         src/server/ServerMapLoader.cpp
-        src/tools/MapBaker.cpp
-        src/tools/ModelBaker.cpp
+        src/tools/AssetCooker.cpp
         PROPERTIES COMPILE_OPTIONS "-Wno-conversion;-Wno-sign-conversion;-Wno-shadow;-Wno-unused-parameter;-Wno-unused-variable;-Wno-missing-field-initializers;-Wno-pedantic"
     )
 endif()

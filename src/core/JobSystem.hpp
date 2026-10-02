@@ -7,6 +7,14 @@
 #include <type_traits>
 #include <array>
 #include <optional>
+#include <thread>
+
+#if defined(_MSC_VER) || defined(__x86_64__) || defined(_M_X64)
+#include <immintrin.h>
+#define CPU_PAUSE() _mm_pause()
+#else
+#define CPU_PAUSE() std::this_thread::yield()
+#endif
 
 namespace core {
 
@@ -176,84 +184,66 @@ public:
 };
 
 // -----------------------------------------------------------------------------
-// Lock-Free Work-Stealing Deque (Chase-Lev)
+// Thread-Safe Work Deque (Multi-Producer, Multi-Consumer with atomic flag)
 // -----------------------------------------------------------------------------
 class WorkStealingDeque {
 public:
-    static constexpr size_t CAPACITY = 1024;
+    static constexpr size_t CAPACITY = 2048;
     static constexpr size_t MASK     = CAPACITY - 1;
 
 private:
-    alignas(64) std::atomic<int64_t> m_top{0};
-    alignas(64) std::atomic<int64_t> m_bottom{0};
-    alignas(64) Job                  m_buffer[CAPACITY];
+    alignas(64) std::atomic_flag     m_lock = ATOMIC_FLAG_INIT;
+    size_t                           m_head{0};
+    size_t                           m_tail{0};
+    Job                              m_buffer[CAPACITY];
 
 public:
     constexpr WorkStealingDeque() noexcept = default;
 
-    /// Push job to the bottom (Owner thread only)
+    /// Push job (Safe from any thread)
     bool Push(const Job& job) noexcept {
-        const int64_t b = m_bottom.load(std::memory_order_relaxed);
-        const int64_t t = m_top.load(std::memory_order_acquire);
-        if (b - t >= static_cast<int64_t>(CAPACITY)) {
-            // Deque full
+        while (m_lock.test_and_set(std::memory_order_acquire)) {
+            CPU_PAUSE();
+        }
+
+        const size_t count = m_tail - m_head;
+        if (count >= CAPACITY) {
+            m_lock.clear(std::memory_order_release);
             return false;
         }
-        m_buffer[static_cast<size_t>(b) & MASK] = job;
-        std::atomic_thread_fence(std::memory_order_release);
-        m_bottom.store(b + 1, std::memory_order_relaxed);
+
+        m_buffer[m_tail & MASK] = job;
+        ++m_tail;
+
+        m_lock.clear(std::memory_order_release);
         return true;
     }
 
-    /// Pop job from the bottom (Owner thread only - LIFO for cache locality)
+    /// Pop job (Safe from owner thread or thief - FIFO)
     std::optional<Job> Pop() noexcept {
-        const int64_t b = m_bottom.load(std::memory_order_relaxed) - 1;
-        m_bottom.store(b, std::memory_order_relaxed);
-        std::atomic_thread_fence(std::memory_order_seq_cst);
-        const int64_t t = m_top.load(std::memory_order_relaxed);
+        while (m_lock.test_and_set(std::memory_order_acquire)) {
+            CPU_PAUSE();
+        }
 
-        if (t <= b) {
-            Job job = m_buffer[static_cast<size_t>(b) & MASK];
-            if (t == b) {
-                // Last element in deque: race against potential thieves
-                int64_t expectedTop = t;
-                if (!m_top.compare_exchange_strong(expectedTop, t + 1, std::memory_order_seq_cst, std::memory_order_relaxed)) {
-                    // Thief won the race
-                    m_bottom.store(b + 1, std::memory_order_relaxed);
-                    return std::nullopt;
-                }
-                m_bottom.store(b + 1, std::memory_order_relaxed);
-            }
-            return job;
-        } else {
-            // Deque was empty
-            m_bottom.store(b + 1, std::memory_order_relaxed);
+        if (m_head >= m_tail) {
+            m_lock.clear(std::memory_order_release);
             return std::nullopt;
         }
+
+        Job job = m_buffer[m_head & MASK];
+        ++m_head;
+
+        m_lock.clear(std::memory_order_release);
+        return job;
     }
 
-    /// Steal job from the top (Thief threads - FIFO)
+    /// Steal job (Alias to Pop, thread safe)
     std::optional<Job> Steal() noexcept {
-        int64_t t = m_top.load(std::memory_order_acquire);
-        std::atomic_thread_fence(std::memory_order_seq_cst);
-        const int64_t b = m_bottom.load(std::memory_order_acquire);
-
-        if (t < b) {
-            Job job = m_buffer[static_cast<size_t>(t) & MASK];
-            int64_t expectedTop = t;
-            if (!m_top.compare_exchange_strong(expectedTop, t + 1, std::memory_order_seq_cst, std::memory_order_relaxed)) {
-                // Concurrent steal collision
-                return std::nullopt;
-            }
-            return job;
-        }
-        return std::nullopt;
+        return Pop();
     }
 
     [[nodiscard]] size_t Size() const noexcept {
-        const int64_t b = m_bottom.load(std::memory_order_relaxed);
-        const int64_t t = m_top.load(std::memory_order_relaxed);
-        return (b > t) ? static_cast<size_t>(b - t) : 0;
+        return (m_tail >= m_head) ? (m_tail - m_head) : 0;
     }
 };
 
@@ -317,6 +307,9 @@ public:
 
     /// Cold-path blocking wait (For loading screen or standalone tests only; NEVER call from Sim or Render hot paths).
     void Wait(JobHandle handle) noexcept;
+
+    /// Executes one available pending job from any worker deque. Returns true if a job was found and executed.
+    bool ExecuteOneJob() noexcept;
 
     /// Multi-producer push of finished CPU-side results to the Render thread handoff queue.
     bool PushResult(const WorkerResult& result) noexcept;

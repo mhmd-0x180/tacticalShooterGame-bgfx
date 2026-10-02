@@ -60,6 +60,9 @@ public:
     [[nodiscard]] bool IsFreeCam() const noexcept { return m_freeCamMode; }
     void TeleportToMapCenter() noexcept;
 
+    /// Loads and switches to a new map at runtime
+    bool ChangeMap(const std::string& mapName) noexcept;
+
 private:
     void ProcessInput(float dt) noexcept;
     void UpdateSimulation(float frameTime) noexcept;

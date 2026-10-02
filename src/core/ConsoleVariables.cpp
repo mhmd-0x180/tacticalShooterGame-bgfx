@@ -24,10 +24,15 @@ REGISTER_CVAR(r_showCollision, false, CVAR_CHEAT, "Draws static map collision wo
 REGISTER_CVAR(r_drawbullettracer, true, CVAR_ARCHIVE, "Renders gun fire hitscan rays and tracers");
 REGISTER_CVAR(r_drawbulletimpact, true, CVAR_ARCHIVE, "Renders bullet impact decals and markers where bullets hit");
 REGISTER_CVAR(sv_cheats, false, CVAR_REPLICATED, "Enables cheat-protected cvars and commands");
+REGISTER_CVAR(sv_airaccelerate, 12.0f, CVAR_ARCHIVE | CVAR_REPLICATED, "Air acceleration rate for air-strafing and trajectory steering (CS:GO default: 12.0)");
+REGISTER_CVAR(sv_air_max_wishspeed, 0.75f, CVAR_ARCHIVE | CVAR_REPLICATED, "Maximum wish speed cap in air to prevent infinite speed gain while air strafing (CS:GO: 30 ups / ~0.75 m/s)");
 REGISTER_CVAR(r_map_scale, 1.0f, CVAR_ARCHIVE, "Map unit scale multiplier (default 1.0 = native 1:1 metric glTF scale)");
 REGISTER_CVAR(r_map_name, "", CVAR_ARCHIVE, "Specific map filename to load from assets/maps/ (empty = auto-load all)");
 REGISTER_CVAR(cl_infinite_ammo, true, CVAR_NONE, "Enables infinite magazine and reserve ammo for weapons testing");
 REGISTER_CVAR(r_api, "dx11", CVAR_ARCHIVE, "Graphics backend API: dx11, dx12, or vulkan");
+REGISTER_CVAR(sensitivity, 1.0f, CVAR_ARCHIVE, "Mouse sensitivity multiplier [0.05 - 10.0]");
+REGISTER_CVAR(m_yaw, 0.022f, CVAR_ARCHIVE, "Mouse yaw sensitivity scale factor in degrees/count (default: 0.022)");
+REGISTER_CVAR(m_pitch, 0.022f, CVAR_ARCHIVE, "Mouse pitch sensitivity scale factor in degrees/count (default: 0.022)");
 REGISTER_CVAR(volume_master, 1.0f, CVAR_ARCHIVE, "Master audio output volume [0.0 - 1.0]");
 REGISTER_CVAR(volume_sfx, 1.0f, CVAR_ARCHIVE, "General sound effects volume [0.0 - 1.0]");
 REGISTER_CVAR(volume_weapon, 1.0f, CVAR_ARCHIVE, "Weapon firing and reload sounds volume [0.0 - 1.0]");

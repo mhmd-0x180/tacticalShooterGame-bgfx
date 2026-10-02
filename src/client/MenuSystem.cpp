@@ -237,15 +237,60 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
         serversHandle.RegisterMember("list", &ServerTabModel::list);
     }
 
+    // Register ControlsTabModel struct members
+    if (auto controlsHandle = constructor.RegisterStruct<ControlsTabModel>()) {
+        controlsHandle.RegisterMember("sensitivity", &ControlsTabModel::sensitivity);
+        controlsHandle.RegisterMember("mYaw", &ControlsTabModel::mYaw);
+        controlsHandle.RegisterMember("mPitch", &ControlsTabModel::mPitch);
+    }
+
+    // Register MapEntryModel struct members
+    if (auto mapEntryHandle = constructor.RegisterStruct<MapEntryModel>()) {
+        mapEntryHandle.RegisterMember("id", &MapEntryModel::id);
+        mapEntryHandle.RegisterMember("displayName", &MapEntryModel::displayName);
+        mapEntryHandle.RegisterMember("description", &MapEntryModel::description);
+        mapEntryHandle.RegisterMember("thumbnail", &MapEntryModel::thumbnail);
+        mapEntryHandle.RegisterMember("isSelected", &MapEntryModel::isSelected);
+    }
+    constructor.RegisterArray<std::vector<MapEntryModel>>();
+
+    // Register MapsTabModel struct members
+    if (auto mapsHandle = constructor.RegisterStruct<MapsTabModel>()) {
+        mapsHandle.RegisterMember("activeMap", &MapsTabModel::activeMap);
+        mapsHandle.RegisterMember("count", &MapsTabModel::count);
+        mapsHandle.RegisterMember("list", &MapsTabModel::list);
+    }
+
+    // Populate default map catalog
+    std::string currentMapCvar(core::r_map_name.GetStringView());
+    if (currentMapCvar.empty()) {
+        currentMapCvar = "new_dust2";
+    } else {
+        if (currentMapCvar.ends_with(".bin")) currentMapCvar = currentMapCvar.substr(0, currentMapCvar.size() - 4);
+        if (currentMapCvar.starts_with("maps/")) currentMapCvar = currentMapCvar.substr(5);
+    }
+
+    m_mapsModel.activeMap = currentMapCvar;
+    m_mapsModel.list = {
+        { "new_dust2",          "Dust II (Remastered)", "High-fidelity desert tactical bomb defusal arena with full PBR shading.", "", currentMapCvar == "new_dust2" },
+        { "Valorant_-_Lotus",   "Lotus",                "Ancient structure multi-site competitive arena with rotating doors and three bomb sites.", "", currentMapCvar == "Valorant_-_Lotus" },
+        { "de_mirage_d",        "Mirage",               "Classic Moroccan multi-level competitive layout with mid connector & palace.", "", currentMapCvar == "de_mirage_d" },
+        { "de_dust2",           "Dust II (Classic)",    "Original lightweight tactical tournament layout.", "", currentMapCvar == "de_dust2" }
+    };
+    m_mapsModel.count = static_cast<int>(m_mapsModel.list.size());
+
     // Pre-sync models from CVars BEFORE binding so initial DOM load reflects persisted settings
     SyncDebugModelFromCVars();
     SyncAudioModelFromCVars();
+    SyncControlsModelFromCVars();
 
     // Bind models and current_tab variable
     constructor.Bind("buy", &m_buyModel);
     constructor.Bind("debug", &m_debugModel);
     constructor.Bind("audio", &m_audioModel);
+    constructor.Bind("controls", &m_controlsModel);
     constructor.Bind("servers", &m_serverModel);
+    constructor.Bind("maps", &m_mapsModel);
     constructor.Bind("current_tab", &m_currentTab);
 
     // Register helper transform functions
@@ -253,6 +298,22 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
         if (args.empty()) return Rml::Variant(0);
         const float val = args[0].Get<float>();
         return Rml::Variant(static_cast<int>(std::round(val)));
+    });
+
+    constructor.RegisterTransformFunc("to_float2", [](const Rml::VariantList& args) -> Rml::Variant {
+        if (args.empty()) return Rml::Variant(Rml::String("0.00"));
+        const float val = args[0].Get<float>();
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%.2f", val);
+        return Rml::Variant(Rml::String(buf));
+    });
+
+    constructor.RegisterTransformFunc("to_float3", [](const Rml::VariantList& args) -> Rml::Variant {
+        if (args.empty()) return Rml::Variant(Rml::String("0.000"));
+        const float val = args[0].Get<float>();
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%.3f", val);
+        return Rml::Variant(Rml::String(buf));
     });
 
     // AAA Game Build Version info binding
@@ -310,6 +371,12 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
         SyncAudioModelToCVars();
     });
 
+    constructor.BindEventCallback("sync_controls", [this]([[maybe_unused]] Rml::DataModelHandle model,
+                                                          [[maybe_unused]] Rml::Event& ev,
+                                                          [[maybe_unused]] const Rml::VariantList& args) {
+        SyncControlsModelToCVars();
+    });
+
     constructor.BindEventCallback("refresh_lan", [this]([[maybe_unused]] Rml::DataModelHandle model,
                                                         [[maybe_unused]] Rml::Event& ev,
                                                         [[maybe_unused]] const Rml::VariantList& args) {
@@ -360,6 +427,18 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
         }
     });
 
+    constructor.BindEventCallback("select_map", [this]([[maybe_unused]] Rml::DataModelHandle model,
+                                                       [[maybe_unused]] Rml::Event& ev,
+                                                       const Rml::VariantList& args) {
+        if (!args.empty()) {
+            const std::string mapId = args[0].Get<Rml::String>();
+            SetActiveMap(mapId);
+            if (m_mapSelectCb) {
+                m_mapSelectCb(mapId);
+            }
+        }
+    });
+
     m_dataModelHandle = constructor.GetModelHandle();
 
     // 2. Load the Settings shell document
@@ -377,8 +456,9 @@ bool MenuSystem::Init(Rml::Context* sharedContext, SDL_Window* window) noexcept 
         m_buyDoc->Hide();
     }
 
-    // 4. Load all 7 settings tab partial documents once at initialization
+    // 4. Load all settings tab partial documents once at initialization
     const std::pair<std::string, std::string> tabDescriptors[] = {
+        {"maps",      "ui/menu_maps.rml"},
         {"servers",   "ui/menu_servers.rml"},
         {"video",     "ui/menu_video.rml"},
         {"audio",     "ui/menu_audio.rml"},
@@ -587,6 +667,8 @@ void MenuSystem::SetTab(const std::string& tabName) noexcept {
         SyncDebugModelFromCVars();
     } else if (tabName == "audio") {
         SyncAudioModelFromCVars();
+    } else if (tabName == "controls") {
+        SyncControlsModelFromCVars();
     } else if (tabName == "servers") {
         RefreshLanServers();
     }
@@ -596,6 +678,16 @@ void MenuSystem::SetSelectedWeaponId(uint32_t weaponId) noexcept {
     m_buyModel.selectedWeaponId = static_cast<int>(weaponId);
     if (m_dataModelHandle) {
         m_dataModelHandle.DirtyVariable("buy");
+    }
+}
+
+void MenuSystem::SetActiveMap(const std::string& mapId) noexcept {
+    m_mapsModel.activeMap = mapId;
+    for (auto& item : m_mapsModel.list) {
+        item.isSelected = (item.id == mapId);
+    }
+    if (m_dataModelHandle) {
+        m_dataModelHandle.DirtyVariable("maps");
     }
 }
 
@@ -1020,15 +1112,74 @@ void MenuSystem::CommitPendingSettingsChanges() noexcept {
         saved = true;
     }
 
+    if (m_controlsDirty) {
+        if (auto* cvar = core::FindCVar("sensitivity")) {
+            if (std::abs(cvar->GetFloat() - m_controlsModel.sensitivity) > 0.001f) {
+                cvar->SetFloat(m_controlsModel.sensitivity);
+            }
+        }
+        if (auto* cvar = core::FindCVar("m_yaw")) {
+            if (std::abs(cvar->GetFloat() - m_controlsModel.mYaw) > 0.0001f) {
+                cvar->SetFloat(m_controlsModel.mYaw);
+            }
+        }
+        if (auto* cvar = core::FindCVar("m_pitch")) {
+            if (std::abs(cvar->GetFloat() - m_controlsModel.mPitch) > 0.0001f) {
+                cvar->SetFloat(m_controlsModel.mPitch);
+            }
+        }
+        m_controlsDirty = false;
+        saved = true;
+    }
+
     if (saved) {
         core::SaveConfigFile("config.cfg");
     }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Controls Tab Implementation
-// Not yet wired to a backing system — UI only, functional wiring is future work.
+// Controls Tab Implementation (Fully Functional Mouse Sensitivity & CVar Sync)
 // ─────────────────────────────────────────────────────────────────────────────
+
+void MenuSystem::SyncControlsModelFromCVars() noexcept {
+    auto* cvarSens  = core::FindCVar("sensitivity");
+    auto* cvarYaw   = core::FindCVar("m_yaw");
+    auto* cvarPitch = core::FindCVar("m_pitch");
+
+    const float sens  = cvarSens  ? cvarSens->GetFloat()  : 1.0f;
+    const float yaw   = cvarYaw   ? cvarYaw->GetFloat()   : 0.022f;
+    const float pitch = cvarPitch ? cvarPitch->GetFloat() : 0.022f;
+
+    bool changed = false;
+    if (std::abs(m_controlsModel.sensitivity - sens) > 0.001f) {
+        m_controlsModel.sensitivity = sens;
+        changed = true;
+    }
+    if (std::abs(m_controlsModel.mYaw - yaw) > 0.0001f) {
+        m_controlsModel.mYaw = yaw;
+        changed = true;
+    }
+    if (std::abs(m_controlsModel.mPitch - pitch) > 0.0001f) {
+        m_controlsModel.mPitch = pitch;
+        changed = true;
+    }
+
+    if (changed && m_dataModelHandle) {
+        m_dataModelHandle.DirtyVariable("controls");
+    }
+}
+
+void MenuSystem::SyncControlsModelToCVars() noexcept {
+    m_controlsModel.sensitivity = std::clamp(m_controlsModel.sensitivity, 0.05f, 10.0f);
+    m_controlsModel.mYaw        = std::clamp(m_controlsModel.mYaw, 0.001f, 0.1f);
+    m_controlsModel.mPitch      = std::clamp(m_controlsModel.mPitch, 0.001f, 0.1f);
+
+    if (auto* cvar = core::FindCVar("sensitivity")) cvar->SetFloat(m_controlsModel.sensitivity);
+    if (auto* cvar = core::FindCVar("m_yaw"))       cvar->SetFloat(m_controlsModel.mYaw);
+    if (auto* cvar = core::FindCVar("m_pitch"))     cvar->SetFloat(m_controlsModel.mPitch);
+
+    m_controlsDirty = true;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Crosshair Tab Implementation

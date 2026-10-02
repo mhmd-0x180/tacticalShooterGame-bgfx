@@ -61,6 +61,9 @@ public:
     /// Shuts down Jolt physics and cleans up all body/shape allocations.
     void Shutdown() noexcept;
 
+    /// Clears any loaded static level geometry and shapes without tearing down the physics world.
+    void ClearStaticMap() noexcept;
+
     /// Builds a static JPH::MeshShape from raw triangle data (zero friction/restitution).
     void LoadStaticMesh(
         const float* vertices,

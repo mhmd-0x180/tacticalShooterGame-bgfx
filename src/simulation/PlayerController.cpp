@@ -1,4 +1,5 @@
 #include "PlayerController.hpp"
+#include "core/ConsoleVariables.hpp"
 #include <cmath>
 #include <algorithm>
 
@@ -16,6 +17,27 @@ void Accelerate(Vec3& vel, const Vec3& wishDir, float wishSpeed, float accel, fl
         return;
     }
 
+    float accelSpeed = accel * wishSpeed * dt;
+    if (accelSpeed > addSpeed) {
+        accelSpeed = addSpeed;
+    }
+
+    vel += wishDir * accelSpeed;
+}
+
+void AirAccelerate(Vec3& vel, const Vec3& wishDir, float wishSpeed, float wishSpdCap, float accel, float dt) noexcept {
+    // Determine the maximum speed projection towards wishDir we can add up to
+    const float wishSpd = std::min(wishSpeed, wishSpdCap);
+    const float currentSpeed = vel.Dot(wishDir);
+    const float addSpeed = wishSpd - currentSpeed;
+
+    if (addSpeed <= 0.0f) {
+        return;
+    }
+
+    // Authentic Source / Quake air accelerate rate:
+    // Uses uncapped wishSpeed (e.g. max run speed) * airAccelerate * dt so turning rate is responsive,
+    // while clamping the delta to addSpeed prevents gaining unlimited forward velocity.
     float accelSpeed = accel * wishSpeed * dt;
     if (accelSpeed > addSpeed) {
         accelSpeed = addSpeed;
@@ -252,12 +274,12 @@ PlayerStateHot StepPlayer(
             next.velocity.y *= scale;
         }
     } else {
-        // Authentic Source / Counter-Strike Air Movement:
-        // In the air, wishSpeed is capped to a small value (CS: 30 ups -> ~0.76 m/s).
-        // This allows responsive air steering/strafing without gaining uncapped forward speed!
-        constexpr float AIR_MAX_WISH_SPEED = 0.76f;
-        const float airWishSpeed = std::min(wishSpeed, AIR_MAX_WISH_SPEED);
-        Accelerate(next.velocity, wishDir, airWishSpeed, MovementConfig::AIR_ACCEL_CLAMP, dt);
+        // Authentic Source / Counter-Strike Air Movement (Air Strafing & Surfing):
+        // In the air, projection is capped to airWishCap (CS: 30 ups -> ~0.75 m/s) to prevent unbounded forward gain,
+        // while wishSpeed * airAccel provides full directional steering velocity per tick.
+        const float airAccel = core::sv_airaccelerate.GetFloat();
+        const float airWishCap = core::sv_air_max_wishspeed.GetFloat();
+        AirAccelerate(next.velocity, wishDir, wishSpeed, airWishCap, airAccel, dt);
         next.velocity.z -= MovementConfig::GRAVITY * dt;
     }
 

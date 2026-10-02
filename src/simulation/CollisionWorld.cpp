@@ -244,18 +244,24 @@ bool CollisionWorld::Initialize() noexcept {
 void CollisionWorld::Shutdown() noexcept {
     if (!m_impl || !m_impl->physicsSystem) return;
 
-    if (!m_impl->staticBodyId.IsInvalid()) {
-        auto& bodyInterface = m_impl->physicsSystem->GetBodyInterface();
-        bodyInterface.RemoveBody(m_impl->staticBodyId);
-        bodyInterface.DestroyBody(m_impl->staticBodyId);
-        m_impl->staticBodyId = JPH::BodyID();
-    }
+    ClearStaticMap();
 
     m_impl->standingCapsuleShape  = nullptr;
     m_impl->crouchingCapsuleShape = nullptr;
     m_impl->physicsSystem         = nullptr;
     m_impl->jobSystem             = nullptr;
     m_impl->tempAllocator         = nullptr;
+}
+
+void CollisionWorld::ClearStaticMap() noexcept {
+    if (!m_impl || !m_impl->physicsSystem) return;
+
+    if (!m_impl->staticBodyId.IsInvalid()) {
+        auto& bodyInterface = m_impl->physicsSystem->GetBodyInterface();
+        bodyInterface.RemoveBody(m_impl->staticBodyId);
+        bodyInterface.DestroyBody(m_impl->staticBodyId);
+        m_impl->staticBodyId = JPH::BodyID();
+    }
 
     m_impl->staticVertices.clear();
     m_impl->staticIndices.clear();

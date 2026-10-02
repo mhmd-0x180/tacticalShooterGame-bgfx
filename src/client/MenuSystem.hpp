@@ -53,6 +53,22 @@ struct ServerEntryModel {
     bool        isConnected{false};
 };
 
+/// Map entry for reactive RmlUi map selection table
+struct MapEntryModel {
+    std::string id{"new_dust2"};
+    std::string displayName{"Dust II (Remastered)"};
+    std::string description{"Competitive desert tactical bomb defusal arena"};
+    std::string thumbnail{"maps/thumbnails/new_dust2.png"};
+    bool        isSelected{false};
+};
+
+/// Fully functional data model for the Maps tab
+struct MapsTabModel {
+    std::string activeMap{"new_dust2"};
+    int         count{3};
+    std::vector<MapEntryModel> list{};
+};
+
 /// Fully functional data model for the Servers tab
 struct ServerTabModel {
     std::string directIp{"127.0.0.1:27015"};
@@ -90,6 +106,13 @@ struct DebugTabModel {
     float vmFov{60.0f};
 };
 
+/// Fully functional data model for the Controls tab
+struct ControlsTabModel {
+    float sensitivity{1.0f};
+    float mYaw{0.022f};
+    float mPitch{0.022f};
+};
+
 /// Fully functional data model for the Audio tab
 struct AudioTabModel {
     float masterVolume{1.0f};
@@ -111,6 +134,7 @@ public:
     using WeaponSelectCallback = std::function<void(uint32_t weaponId)>;
     using ConnectServerCallback = std::function<void(const std::string& ip, uint16_t port)>;
     using DisconnectCallback = std::function<void()>;
+    using MapSelectCallback = std::function<void(const std::string& mapId)>;
 
     MenuSystem() noexcept = default;
     ~MenuSystem() noexcept;
@@ -134,6 +158,12 @@ public:
 
     /// Register callback for when player disconnects from active server
     void SetDisconnectCallback(DisconnectCallback cb) noexcept { m_disconnectCb = std::move(cb); }
+
+    /// Register callback for when player selects and loads a map in the Maps menu
+    void SetMapSelectCallback(MapSelectCallback cb) noexcept { m_mapSelectCb = std::move(cb); }
+
+    /// Sets the active map name in the Maps tab
+    void SetActiveMap(const std::string& mapId) noexcept;
 
     /// Initiates LAN broadcast refresh
     void RefreshLanServers() noexcept;
@@ -188,6 +218,10 @@ public:
     void SyncAudioModelFromCVars() noexcept;
     void SyncAudioModelToCVars() noexcept;
 
+    /// Controls sync with ConsoleVariables.hpp
+    void SyncControlsModelFromCVars() noexcept;
+    void SyncControlsModelToCVars() noexcept;
+
     /// Commits pending settings changes (CVars, AudioSystem, config.cfg save) on mouse release
     void CommitPendingSettingsChanges() noexcept;
 
@@ -211,17 +245,21 @@ private:
     bool                                m_quitRequested{false};
     bool                                m_audioDirty{false};
     bool                                m_debugDirty{false};
+    bool                                m_controlsDirty{false};
 
     BuyTabModel                         m_buyModel{};
     DebugTabModel                       m_debugModel{};
     AudioTabModel                       m_audioModel{};
+    ControlsTabModel                    m_controlsModel{};
     ServerTabModel                      m_serverModel{};
+    MapsTabModel                        m_mapsModel{};
     std::string                         m_buildVersionStr{};
     std::string                         m_buildFullStr{};
 
     WeaponSelectCallback                m_weaponSelectCb{};
     ConnectServerCallback               m_connectServerCb{};
     DisconnectCallback                  m_disconnectCb{};
+    MapSelectCallback                   m_mapSelectCb{};
 };
 
 } // namespace client

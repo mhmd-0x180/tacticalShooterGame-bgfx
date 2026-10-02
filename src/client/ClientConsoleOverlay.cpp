@@ -321,23 +321,10 @@ void ClientConsoleOverlay::Hide() noexcept {
 // ─────────────────────────────────────────────────────────────────────────────
 
 bool ClientConsoleOverlay::ProcessEvent(const SDL_Event& event) noexcept {
-    // ── Step 1: Check for toggle hotkeys / mouse buttons ───────────────────
+    // ── Step 1: Check for toggle hotkeys ───────────────────────────────────
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
-        // Grave / Tilde: always toggles console
+        // Grave / Tilde (`): strictly the only key that toggles the console
         if (event.key.scancode == SDL_SCANCODE_GRAVE || event.key.key == SDLK_GRAVE) {
-            if (m_open) Hide(); else Show();
-            return true; // consumed
-        }
-        // 'C' button: opens console when closed (when open, 'C' is typed into the input)
-        if (!m_open && (event.key.key == SDLK_C || event.key.scancode == SDL_SCANCODE_C)) {
-            Show();
-            return true; // consumed
-        }
-    }
-
-    // Mouse middle button: toggles console in both open and closed states
-    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-        if (event.button.button == SDL_BUTTON_MIDDLE) {
             if (m_open) Hide(); else Show();
             return true; // consumed
         }

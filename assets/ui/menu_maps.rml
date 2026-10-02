@@ -1,0 +1,44 @@
+<rml>
+<head>
+    <title>Map Selection</title>
+    <link type="text/rcss" href="menu_shell.rcss"/>
+</head>
+<body class="menu-tab-body" data-model="menu">
+    <div class="tab-header">
+        <div class="tab-title">MAP SELECTION</div>
+        <div class="tab-subtitle">Choose active tactical battleground and reload offline arena geometry</div>
+    </div>
+
+    <!-- Active Map Banner -->
+    <div class="settings-section">
+        <div class="section-title">ACTIVE MAP</div>
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Currently Loaded Map</div>
+                <div class="row-desc">Saved to persistent player profile (config.cfg: r_map_name)</div>
+            </div>
+            <div class="row-control">
+                <div class="active-map-badge">{{ maps.activeMap }}</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Map Cards Section -->
+    <div class="settings-section">
+        <div class="section-title">AVAILABLE MAPS ({{ maps.count }})</div>
+        <div class="map-cards-container">
+            <div data-for="m, idx : maps.list" class="map-card" data-class-selected="m.isSelected">
+                <div class="map-card-header">
+                    <div class="map-name">{{ m.displayName }}</div>
+                    <div class="map-id">maps/{{ m.id }}.bin</div>
+                </div>
+                <div class="map-card-desc">{{ m.description }}</div>
+                <div class="map-card-actions">
+                    <button data-if="!m.isSelected" class="map-select-btn" data-event-click="select_map(m.id)">LOAD MAP</button>
+                    <div data-if="m.isSelected" class="map-loaded-indicator">LOADED</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</body>
+</rml>

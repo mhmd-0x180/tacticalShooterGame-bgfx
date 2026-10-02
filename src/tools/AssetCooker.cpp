@@ -233,7 +233,10 @@ bool BakeMapFile(const fs::path& inputPath, const fs::path& outputPath, const fs
                 }
             }
         } else if (img->uri && std::strncmp(img->uri, "data:", 5) != 0) {
-            fs::path extPath = inputPath.parent_path() / img->uri;
+            std::string decodedUri = img->uri;
+            cgltf_decode_uri(&decodedUri[0]);
+            decodedUri.resize(std::strlen(decodedUri.c_str()));
+            fs::path extPath = inputPath.parent_path() / decodedUri;
             if (fs::exists(extPath)) {
                 surface = SDL_LoadPNG(extPath.string().c_str());
                 if (!surface) surface = SDL_LoadJPG(extPath.string().c_str());
@@ -1043,10 +1046,15 @@ int main(int argc, char* argv[]) {
     std::cout << "[Step 3/4] Checking & Baking Maps...\n";
     fs::path mapsDir = assetsDir / "maps";
     if (fs::exists(mapsDir)) {
-        for (const auto& entry : fs::directory_iterator(mapsDir)) {
+        for (const auto& entry : fs::recursive_directory_iterator(mapsDir)) {
             if (entry.is_regular_file()) {
                 std::string ext = entry.path().extension().string();
-                if (ext == ".glb" || ext == ".GLB") {
+                if (ext == ".glb" || ext == ".GLB" || ext == ".gltf" || ext == ".GLTF") {
+                    // Ignore physics collider meshes (they are baked into or alongside the main map)
+                    if (entry.path().stem().string().find("_physics") != std::string::npos) {
+                        continue;
+                    }
+
                     fs::path mapBin = bakedDir / "maps" / (entry.path().stem().string() + ".bin");
                     fs::path mapTexDir = bakedDir / "maps" / "textures" / entry.path().stem();
                     const bool needsBake = forceRebake || !fs::exists(mapBin) || (fs::last_write_time(entry.path()) > fs::last_write_time(mapBin));

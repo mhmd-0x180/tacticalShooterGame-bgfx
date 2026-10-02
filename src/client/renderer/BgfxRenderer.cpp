@@ -934,19 +934,8 @@ bool BgfxRenderer::LoadBinaryMapFromMemory(std::span<const uint8_t> buffer, cons
                 }
             };
 
-            if (core::JobSystem::Get().IsInitialized() && taskParams.size() > 1) {
-                std::vector<core::JobHandle> jobHandles;
-                jobHandles.reserve(taskParams.size());
-                for (auto& p : taskParams) {
-                    jobHandles.push_back(core::JobSystem::Get().Submit(parseTextureJob, &p));
-                }
-                for (const auto& h : jobHandles) {
-                    core::JobSystem::Get().Wait(h);
-                }
-            } else {
-                for (auto& p : taskParams) {
-                    parseTextureJob(&p);
-                }
+            for (auto& p : taskParams) {
+                parseTextureJob(&p);
             }
 
             uint32_t loadedTexCount = 0;

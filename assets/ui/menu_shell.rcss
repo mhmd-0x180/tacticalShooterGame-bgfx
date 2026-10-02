@@ -809,3 +809,110 @@ scrollbarvertical sliderarrowinc {
     color: #525252;
     font-size: 11px;
 }
+
+/* ── Map Selection Tab ───────────────────────────────────────── */
+.active-map-badge {
+    display: inline-block;
+    background-color: #14241d;
+    border-width: 1px;
+    border-color: #00d4aa;
+    border-radius: 4px;
+    color: #00ffcc;
+    font-size: 12px;
+    font-weight: bold;
+    letter-spacing: 1.5px;
+    padding: 6px 14px;
+    text-transform: uppercase;
+}
+
+.map-cards-container {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+}
+
+.map-card {
+    display: flex;
+    flex-direction: column;
+    background-color: #0d0d0d;
+    border-width: 1px;
+    border-color: #262626;
+    border-radius: 4px;
+    padding: 16px 20px;
+    box-sizing: border-box;
+}
+
+.map-card:hover {
+    border-color: #404040;
+    background-color: #121212;
+}
+
+.map-card.selected {
+    border-color: #00d4aa;
+    background-color: #0e1714;
+}
+
+.map-card-header {
+    display: flex;
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+}
+
+.map-name {
+    color: #ffffff;
+    font-size: 14px;
+    font-weight: bold;
+    letter-spacing: 1px;
+}
+
+.map-id {
+    color: #737373;
+    font-size: 11px;
+}
+
+.map-card-desc {
+    color: #a3a3a3;
+    font-size: 12px;
+    margin-bottom: 14px;
+    line-height: 1.4;
+}
+
+.map-card-actions {
+    display: flex;
+    flex-direction: row;
+    justify-content: flex-end;
+}
+
+.map-select-btn {
+    background-color: #008766;
+    border-color: #00b388;
+    color: #ffffff;
+    font-family: "Roboto Mono";
+    font-size: 11px;
+    font-weight: bold;
+    letter-spacing: 1.5px;
+    padding: 8px 18px;
+    border-radius: 3px;
+    cursor: pointer;
+}
+
+.map-select-btn:hover {
+    background-color: #00b388;
+    border-color: #00ffcc;
+}
+
+.map-loaded-indicator {
+    background-color: #1a2e26;
+    border-width: 1px;
+    border-color: #00d4aa;
+    border-radius: 3px;
+    color: #00ffcc;
+    font-size: 11px;
+    font-weight: bold;
+    letter-spacing: 1.5px;
+    padding: 7px 16px;
+    text-align: center;
+}

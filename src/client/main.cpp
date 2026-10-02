@@ -26,7 +26,7 @@ int main(int argc, char* argv[]) {
     }
 
     client::ClientApp app;
-    if (!app.Initialize("128-Tick Tactical Shooter", 1920, 1080, backend)) {
+    if (!app.Initialize("128-Tick Tactical Shooter", 1280, 720, backend)) {
         std::cerr << "[Client] Failed to initialize client application!" << std::endl;
         return 1;
     }

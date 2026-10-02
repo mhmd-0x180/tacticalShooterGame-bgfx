@@ -107,11 +107,39 @@ void SignalHandler(int) {
 // -----------------------------------------------------------------------------
 void InitializeArenaGeometry() {
     bool mapLoaded = false;
-    if (core::vfs::VirtualFileSystem::Get().IsMounted()) {
-        auto mapSpan = core::vfs::VirtualFileSystem::Get().ReadFile("maps/new_dust2.bin");
-        if (mapSpan.empty()) {
-            mapSpan = core::vfs::VirtualFileSystem::Get().ReadFile("new_dust2.bin");
+    std::string mapPathToLoad = "maps/new_dust2.bin";
+    std::string mapNameToLoad = "new_dust2.bin";
+
+    std::string cvarMap(core::r_map_name.GetStringView());
+    if (!cvarMap.empty()) {
+        if (!cvarMap.ends_with(".bin")) {
+            cvarMap += ".bin";
         }
+        if (!cvarMap.starts_with("maps/")) {
+            mapPathToLoad = "maps/" + cvarMap;
+        } else {
+            mapPathToLoad = cvarMap;
+        }
+        mapNameToLoad = cvarMap.substr(cvarMap.find_last_of("/\\") != std::string::npos ? cvarMap.find_last_of("/\\") + 1 : 0);
+    }
+
+    if (core::vfs::VirtualFileSystem::Get().IsMounted()) {
+        auto mapSpan = core::vfs::VirtualFileSystem::Get().ReadFile(mapPathToLoad);
+        if (mapSpan.empty()) {
+            mapSpan = core::vfs::VirtualFileSystem::Get().ReadFile(mapNameToLoad);
+        }
+        if (mapSpan.empty()) {
+            const std::vector<std::string> fallbacks = {"maps/de_mirage_d.bin", "maps/new_dust2.bin", "maps/de_dust2.bin"};
+            for (const auto& fb : fallbacks) {
+                mapSpan = core::vfs::VirtualFileSystem::Get().ReadFile(fb);
+                if (!mapSpan.empty()) {
+                    mapPathToLoad = fb;
+                    mapNameToLoad = fb.substr(fb.find_last_of("/\\") + 1);
+                    break;
+                }
+            }
+        }
+
         if (!mapSpan.empty()) {
             server::ServerMapData mapData{};
             if (server::ServerMapLoader::LoadMapFromMemory(mapSpan, g_collisionWorld, mapData)) {
@@ -142,13 +170,13 @@ void InitializeArenaGeometry() {
                     g_mapSpawnPos.z = spawnHit.hitPoint.z + simulation::KinematicConfig::STAND_HALF_H + 0.05f;
                 }
 
-                std::cout << "[Server] Loaded binary TACM map 'new_dust2.bin' from VFS into Jolt Physics." << std::endl;
+                std::cout << "[Server] Loaded binary TACM map '" << mapNameToLoad << "' from VFS into Jolt Physics." << std::endl;
             }
         }
     }
 
     if (!mapLoaded) {
-        std::cerr << "[Server] Fatal: Map 'maps/new_dust2.bin' not found in mounted .pak archives!" << std::endl;
+        std::cerr << "[Server] Fatal: Map '" << mapPathToLoad << "' not found in mounted .pak archives!" << std::endl;
     }
 
     // Load character hitbox mesh strictly from VFS

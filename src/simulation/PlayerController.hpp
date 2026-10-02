@@ -9,11 +9,12 @@ namespace simulation {
 // Movement Configuration Constants
 // -----------------------------------------------------------------------------
 namespace MovementConfig {
-    inline constexpr float STOP_SPEED       = 1.90f;   // Crisp counter-strafe threshold (CS:GO / CS2 stopSpeed)
-    inline constexpr float FRICTION         = 6.5f;    // Snappy, grounded friction (no sliding/skating)
-    inline constexpr float GROUND_ACCEL     = 6.0f;    // Immediate, responsive acceleration
-    inline constexpr float AIR_ACCEL_CLAMP  = 1.2f;    // Tight air control without floatiness
-    inline constexpr float MAX_RUN_SPEED    = 5.80f;   // Tactical run speed (~20.8 km/h, matches CS knife/pistol run speed)
+    inline constexpr float STOP_SPEED           = 1.90f;   // Crisp counter-strafe threshold (CS:GO / CS2 stopSpeed)
+    inline constexpr float FRICTION             = 6.5f;    // Snappy, grounded friction (no sliding/skating)
+    inline constexpr float GROUND_ACCEL         = 6.0f;    // Immediate, responsive acceleration
+    inline constexpr float AIR_ACCELERATE       = 12.0f;   // Authentic Counter-Strike / Source air acceleration rate
+    inline constexpr float AIR_MAX_WISH_SPEED   = 0.75f;   // CS:GO / CS2 air wish speed cap (30 ups / ~0.75 m/s) preventing infinite speed gain
+    inline constexpr float MAX_RUN_SPEED        = 5.80f;   // Tactical run speed (~20.8 km/h, matches CS knife/pistol run speed)
     inline constexpr float MAX_WALK_SPEED   = 3.10f;   // Tactical walk speed (~11.1 km/h)
     inline constexpr float MAX_CROUCH_SPEED = 1.95f;   // Crouch speed (~7.0 km/h)
     inline constexpr float JUMP_IMPULSE     = 6.5f;   // Snappy vertical jump (~0.72m jump apex)
@@ -52,9 +53,13 @@ struct MoveResult {
 // Core Movement Math Primitives
 // -----------------------------------------------------------------------------
 
-/// Source/Quake-style directional acceleration:
+/// Source/Quake-style directional ground acceleration:
 /// Accelerates velocity vector toward wishDir at wishSpeed * accel, clamped to wishSpeed.
 void Accelerate(Vec3& vel, const Vec3& wishDir, float wishSpeed, float accel, float dt) noexcept;
+
+/// Source/Quake-style air acceleration & air-strafing:
+/// Clamps wishSpeed to wishSpdCap for addSpeed ceiling, while scaling acceleration by original wishSpeed and accel.
+void AirAccelerate(Vec3& vel, const Vec3& wishDir, float wishSpeed, float wishSpdCap, float accel, float dt) noexcept;
 
 /// Source/Quake-style ground friction with crisp stopSpeed threshold:
 /// Drops speed proportionally to friction * control * dt.

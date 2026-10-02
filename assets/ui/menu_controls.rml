@@ -4,5 +4,95 @@
     <link type="text/rcss" href="menu_shell.rcss"/>
 </head>
 <body class="menu-tab-body" data-model="menu">
+    <div class="tab-header">
+        <div class="tab-title">MOUSE &amp; KEYBOARD CONTROLS</div>
+        <div class="tab-subtitle">Configure raw input sensitivity, aiming coefficients, and view active tactical keybindings</div>
+    </div>
+
+    <!-- Mouse Sensitivity Section -->
+    <div class="settings-section">
+        <div class="section-title">MOUSE SENSITIVITY</div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Mouse Sensitivity [sensitivity]</div>
+                <div class="row-desc">Master aiming sensitivity multiplier for raw mouse input</div>
+            </div>
+            <div class="row-control">
+                <input type="range" min="0.10" max="5.00" step="0.05" data-value="controls.sensitivity" data-event-change="sync_controls" />
+                <span class="control-val">{{ controls.sensitivity | to_float2 }}</span>
+            </div>
+        </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Yaw Sensitivity Scale [m_yaw]</div>
+                <div class="row-desc">Horizontal rotation scale in degrees per mouse count (default: 0.022)</div>
+            </div>
+            <div class="row-control">
+                <input type="range" min="0.005" max="0.050" step="0.001" data-value="controls.mYaw" data-event-change="sync_controls" />
+                <span class="control-val">{{ controls.mYaw | to_float3 }}</span>
+            </div>
+        </div>
+
+        <div class="settings-row">
+            <div class="row-info">
+                <div class="row-label">Pitch Sensitivity Scale [m_pitch]</div>
+                <div class="row-desc">Vertical rotation scale in degrees per mouse count (default: 0.022)</div>
+            </div>
+            <div class="row-control">
+                <input type="range" min="0.005" max="0.050" step="0.001" data-value="controls.mPitch" data-event-change="sync_controls" />
+                <span class="control-val">{{ controls.mPitch | to_float3 }}</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Keybinds Table -->
+    <div class="settings-section">
+        <div class="section-title">TACTICAL KEYBINDINGS</div>
+
+        <div class="keybind-table">
+            <div class="keybind-row">
+                <div class="keybind-action">Move Forward / Backward</div>
+                <div class="keybind-key">W / S</div>
+            </div>
+            <div class="keybind-row">
+                <div class="keybind-action">Strafe Left / Right</div>
+                <div class="keybind-key">A / D</div>
+            </div>
+            <div class="keybind-row">
+                <div class="keybind-action">Jump / Bunnyhop</div>
+                <div class="keybind-key">SPACE</div>
+            </div>
+            <div class="keybind-row">
+                <div class="keybind-action">Duck / Crouch</div>
+                <div class="keybind-key">L-CTRL / C</div>
+            </div>
+            <div class="keybind-row">
+                <div class="keybind-action">Primary Fire / Attack</div>
+                <div class="keybind-key">MOUSE 1 (LMB)</div>
+            </div>
+            <div class="keybind-row">
+                <div class="keybind-action">Weapon Buy Menu</div>
+                <div class="keybind-key">B</div>
+            </div>
+            <div class="keybind-row">
+                <div class="keybind-action">Equip Weapons (M4A1 / AK-12 / Deagle / Korth)</div>
+                <div class="keybind-key">1 / 2 / 3 / 4</div>
+            </div>
+            <div class="keybind-row">
+                <div class="keybind-action">Developer Console</div>
+                <div class="keybind-key">` (TILDE)</div>
+            </div>
+            <div class="keybind-row">
+                <div class="keybind-action">Toggle Settings Menu</div>
+                <div class="keybind-key">ESC</div>
+            </div>
+            <div class="keybind-row">
+                <div class="keybind-action">Cycle Gunshot Sound Feedback</div>
+                <div class="keybind-key">RIGHT / UP ARROW</div>
+            </div>
+        </div>
+    </div>
 </body>
 </rml>
