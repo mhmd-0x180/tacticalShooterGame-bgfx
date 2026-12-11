@@ -229,5 +229,6 @@ Available in both the in-game developer console (`~`) and the headless server `s
 
 ## Documentation
 
+- [Networking & Performance Engineering (`docs/NETWORKING_AND_PERFORMANCE.md`)](docs/NETWORKING_AND_PERFORMANCE.md) — 128 Hz rollback netcode, lag compensation, lock-free concurrency, zero-allocation hot paths, and frame-phase telemetry.
 - [Asset Pipeline (`docs/ASSET_PIPELINE.md`)](docs/ASSET_PIPELINE.md) — `AssetCooker` workflow, baked directory structure, and `.pak` packaging.
 - [Map Format Specification (`docs/MapFormat.md`)](docs/MapFormat.md) — JSON map manifest schema, entity types (`spawn_point`, `trigger_volume`, `pickup`, `static_prop`), and binary collision geometry.
